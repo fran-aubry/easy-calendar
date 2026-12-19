@@ -13,12 +13,13 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import type {
-  CalendarSettings,
-  HolidayEntry,
-  MonthSlot,
-  PersonalDate,
-  TextAlign,
+import {
+  getMonthImageSrc,
+  type CalendarSettings,
+  type HolidayEntry,
+  type MonthSlot,
+  type PersonalDate,
+  type TextAlign,
 } from '../types/calendar';
 import {
   getMonthNames,
@@ -243,7 +244,7 @@ export const FontsWorkbench: React.FC<FontsWorkbenchProps> = ({
                   className={`month-pill ${selectedMonth === idx ? 'is-active' : ''}`}
                   onClick={() => onSelectMonth(idx)}
                 >
-                  {months[idx].imageDataUrl && <span className="month-pill-indicator" />}
+                  {getMonthImageSrc(months[idx]) && <span className="month-pill-indicator" />}
                   <span>{short}</span>
                 </button>
               ))}

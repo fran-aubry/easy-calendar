@@ -6,12 +6,13 @@ import {
   RotateCcw,
   Ruler,
 } from 'lucide-react';
-import type {
-  CalendarSettings,
-  HolidayEntry,
-  MonthSlot,
-  PageColors,
-  PersonalDate,
+import {
+  getMonthImageSrc,
+  type CalendarSettings,
+  type HolidayEntry,
+  type MonthSlot,
+  type PageColors,
+  type PersonalDate,
 } from '../types/calendar';
 import { getMonthNames, getMonthShortNames } from '../utils/calendarMath';
 import {
@@ -159,7 +160,7 @@ export const ColorsWorkbench: React.FC<ColorsWorkbenchProps> = ({
                   className={`month-pill ${selectedMonth === idx ? 'is-active' : ''}`}
                   onClick={() => onSelectMonth(idx)}
                 >
-                  {months[idx].imageDataUrl && <span className="month-pill-indicator" />}
+                  {getMonthImageSrc(months[idx]) && <span className="month-pill-indicator" />}
                   <span>{short}</span>
                 </button>
               ))}

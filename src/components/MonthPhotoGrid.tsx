@@ -4,11 +4,17 @@ import {
   ArrowRight,
   Eye,
   ImagePlus,
+  Loader2,
   Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { HolidayEntry, MonthSlot, PersonalDate } from '../types/calendar';
+import {
+  getMonthImageSrc,
+  type HolidayEntry,
+  type MonthSlot,
+  type PersonalDate,
+} from '../types/calendar';
 import { getMonthNames } from '../utils/calendarMath';
 
 interface MonthPhotoGridProps {
@@ -26,6 +32,7 @@ interface MonthPhotoGridProps {
   onLoadSamples: () => void;
   onClearAllImages: () => void;
   isProcessingImages: boolean;
+  uploadingMonths: Record<number, number>;
 }
 
 export const MonthPhotoGrid: React.FC<MonthPhotoGridProps> = ({
@@ -43,6 +50,7 @@ export const MonthPhotoGrid: React.FC<MonthPhotoGridProps> = ({
   onLoadSamples,
   onClearAllImages,
   isProcessingImages,
+  uploadingMonths,
 }) => {
   const bulkInputRef = useRef<HTMLInputElement | null>(null);
   const singleInputRefs = useRef<Array<HTMLInputElement | null>>([]);
@@ -50,7 +58,8 @@ export const MonthPhotoGrid: React.FC<MonthPhotoGridProps> = ({
   const [dragSourceMonth, setDragSourceMonth] = useState<number | null>(null);
   const [dragOverMonth, setDragOverMonth] = useState<number | null>(null);
 
-  const uploadedCount = months.filter((m) => Boolean(m.imageDataUrl)).length;
+  const uploadedCount = months.filter((m) => Boolean(getMonthImageSrc(m))).length;
+  const activeUploadCount = Object.keys(uploadingMonths).length;
   const monthNames = getMonthNames(language);
 
   const handleBulkFiles = (fileList: FileList | null) => {
@@ -110,13 +119,19 @@ export const MonthPhotoGrid: React.FC<MonthPhotoGridProps> = ({
       >
         <div className="bulk-dropzone-left">
           <div className="bulk-dropzone-icon">
-            <Upload size={19} />
+            {isProcessingImages ? (
+              <Loader2 size={19} className="spin" />
+            ) : (
+              <Upload size={19} />
+            )}
           </div>
           <div>
             <div className="type-label-lg" style={{ color: 'var(--color-on-surface)' }}>
-              {isProcessingImages
-                ? 'Loading photos…'
-                : 'Drop up to 12 photos here'}
+              {activeUploadCount > 0
+                ? `Uploading ${activeUploadCount} photo${activeUploadCount > 1 ? 's' : ''}…`
+                : isProcessingImages
+                  ? 'Loading photos…'
+                  : 'Drop up to 12 photos here'}
             </div>
             <div className="type-body-md" style={{ color: 'var(--color-on-surface-variant)' }}>
               JPG, PNG, or WebP
@@ -165,13 +180,17 @@ export const MonthPhotoGrid: React.FC<MonthPhotoGridProps> = ({
                 ? 'center bottom'
                 : 'center center';
 
+          const slotImageSrc = getMonthImageSrc(slot);
+          const uploadPercent = uploadingMonths[idx];
+          const isUploading = uploadPercent !== undefined;
+
           return (
             <article
               key={idx}
               className={`month-card ${isSelected ? 'is-selected' : ''} ${
                 isDragTarget ? 'is-drag-target' : ''
               }`}
-              draggable={Boolean(slot.imageDataUrl)}
+              draggable={Boolean(slotImageSrc) && !isUploading}
               onDragStart={() => setDragSourceMonth(idx)}
               onDragEnd={() => {
                 setDragSourceMonth(null);
@@ -216,68 +235,92 @@ export const MonthPhotoGrid: React.FC<MonthPhotoGridProps> = ({
               <div
                 className="month-card-mat"
                 onClick={(e) => {
-                  if (!slot.imageDataUrl) {
+                  if (!slotImageSrc && !isUploading) {
                     e.stopPropagation();
                     singleInputRefs.current[idx]?.click();
                   }
                 }}
               >
-                {slot.imageDataUrl ? (
+                {slotImageSrc ? (
                   <>
                     <img
-                      src={slot.imageDataUrl}
+                      src={slotImageSrc}
                       alt={`${monthNames[idx]} photo`}
                       style={{
                         objectFit: slot.fit,
                         objectPosition: objectPos,
                       }}
                     />
-                    <div
-                      className="month-card-overlay"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {idx > 0 && (
+                    {!isUploading && (
+                      <div
+                        className="month-card-overlay"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            className="mat-action-btn"
+                            title={`Swap with ${monthNames[idx - 1]}`}
+                            onClick={() => onSwapMonths(idx, idx - 1)}
+                          >
+                            <ArrowLeft size={13} />
+                          </button>
+                        )}
+                        {idx < 11 && (
+                          <button
+                            type="button"
+                            className="mat-action-btn"
+                            title={`Swap with ${monthNames[idx + 1]}`}
+                            onClick={() => onSwapMonths(idx, idx + 1)}
+                          >
+                            <ArrowRight size={13} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="mat-action-btn"
-                          title={`Swap with ${monthNames[idx - 1]}`}
-                          onClick={() => onSwapMonths(idx, idx - 1)}
+                          title="Replace photo"
+                          onClick={() => singleInputRefs.current[idx]?.click()}
                         >
-                          <ArrowLeft size={13} />
+                          <Upload size={13} />
                         </button>
-                      )}
-                      {idx < 11 && (
                         <button
                           type="button"
-                          className="mat-action-btn"
-                          title={`Swap with ${monthNames[idx + 1]}`}
-                          onClick={() => onSwapMonths(idx, idx + 1)}
+                          className="mat-action-btn is-danger"
+                          title="Remove photo"
+                          onClick={() => onRemoveImage(idx)}
                         >
-                          <ArrowRight size={13} />
+                          <Trash2 size={13} />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="mat-action-btn"
-                        title="Replace photo"
-                        onClick={() => singleInputRefs.current[idx]?.click()}
-                      >
-                        <Upload size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="mat-action-btn is-danger"
-                        title="Remove photo"
-                        onClick={() => onRemoveImage(idx)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div className="month-card-empty">
                     <ImagePlus size={22} strokeWidth={1.6} />
                     <span className="type-label-md">Add photo</span>
+                  </div>
+                )}
+
+                {isUploading && (
+                  <div
+                    className="photo-upload-overlay"
+                    role="status"
+                    aria-live="polite"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="photo-upload-pill">
+                      <Loader2 size={15} className="spin" />
+                      <span className="type-label-md">
+                        {uploadPercent > 0 ? `Uploading ${uploadPercent}%` : 'Uploading…'}
+                      </span>
+                    </div>
+                    <div className="photo-upload-bar">
+                      <div
+                        className="photo-upload-bar-fill"
+                        style={{ width: `${Math.max(8, uploadPercent)}%` }}
+                      />
+                    </div>
                   </div>
                 )}
               </div>

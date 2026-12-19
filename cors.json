@@ -1,0 +1,21 @@
+[
+  {
+    "origin": [
+      "https://easy-calendar-atelier.web.app",
+      "https://easy-calendar-atelier.firebaseapp.com",
+      "http://localhost:5173",
+      "http://localhost:4173",
+      "http://127.0.0.1:5173"
+    ],
+    "method": ["GET", "HEAD"],
+    "responseHeader": [
+      "Content-Type",
+      "Content-Length",
+      "ETag",
+      "Cache-Control",
+      "X-Firebase-AppCheck",
+      "X-Firebase-Storage-Version"
+    ],
+    "maxAgeSeconds": 86400
+  }
+]

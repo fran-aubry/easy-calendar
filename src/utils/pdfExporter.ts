@@ -16,6 +16,7 @@ import { getDateIcon } from './dateIcons';
 import { dayKey } from './holidays';
 import { getFullQualityImage, getJpegExifOrientation } from './imageProcessor';
 import { hexToRgba } from './pageColors';
+import { fetchPhotoAsDataUrl } from './storageUpload';
 import type { jsPDF as JsPdfInstance } from 'jspdf';
 
 const A4_WIDTH_MM = 210;
@@ -159,7 +160,20 @@ async function addTopHalfToPdf(
   const photoMatH = Math.max(20, photoAreaH - captionAreaH);
   const matRadius = photoMarginMm === 0 ? 0 : 1.4;
 
-  const sourceDataUrl = getFullQualityImage(slot.imageDataUrl);
+  let sourceDataUrl: string | null = null;
+  if (slot.imageUrl) {
+    try {
+      sourceDataUrl = await fetchPhotoAsDataUrl(slot.imageUrl, slot.storagePath);
+    } catch (err) {
+      console.error(
+        'Could not fetch full-resolution photo from Firebase Storage (check bucket CORS configuration):',
+        err
+      );
+      sourceDataUrl = null;
+    }
+  } else {
+    sourceDataUrl = getFullQualityImage(slot.imageDataUrl);
+  }
   let drewImage = false;
 
   if (sourceDataUrl) {

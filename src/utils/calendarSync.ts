@@ -136,6 +136,11 @@ export function sanitizeSharedSettings(
   };
 }
 
+const STORAGE_URL_BUCKET_PREFIX =
+  'https://firebasestorage.googleapis.com/v0/b/easy-calendar-atelier.firebasestorage.app/o/';
+const STORAGE_PATH_PATTERN =
+  /^calendars\/[A-Za-z0-9_-]{12,48}\/photos\/(([0-9]|10|11)|[A-Za-z0-9_-]{8,64}\.(jpg|jpeg|png|webp))$/;
+
 function sanitizeImageDataUrl(val: unknown): string | null {
   if (typeof val !== 'string') return null;
   if (val.length < 23 || val.length > 850_000) return null;
@@ -149,11 +154,45 @@ function sanitizeImageDataUrl(val: unknown): string | null {
   return null;
 }
 
-function sanitizeMonthDoc(monthIndex: number, raw?: Record<string, unknown> | null): MonthSlot {
+function sanitizeStorageImage(
+  calendarId: string,
+  rawUrl: unknown,
+  rawPath: unknown
+): { imageUrl: string | null; storagePath: string | null } {
+  if (typeof rawUrl !== 'string' || typeof rawPath !== 'string') {
+    return { imageUrl: null, storagePath: null };
+  }
+  if (rawUrl.length < 1 || rawUrl.length > 2048 || rawPath.length > 200) {
+    return { imageUrl: null, storagePath: null };
+  }
+  const expectedPathPrefix = `calendars/${calendarId}/photos/`;
+  const expectedUrlPrefix = `${STORAGE_URL_BUCKET_PREFIX}calendars%2F${calendarId}%2Fphotos%2F`;
+  if (
+    rawPath.startsWith(expectedPathPrefix) &&
+    STORAGE_PATH_PATTERN.test(rawPath) &&
+    rawUrl.startsWith(expectedUrlPrefix)
+  ) {
+    return { imageUrl: rawUrl, storagePath: rawPath };
+  }
+  return { imageUrl: null, storagePath: null };
+}
+
+function sanitizeMonthDoc(
+  calendarId: string,
+  monthIndex: number,
+  raw?: Record<string, unknown> | null
+): MonthSlot {
   const safeIndex = Math.max(0, Math.min(11, Math.round(monthIndex)));
+  const { imageUrl, storagePath } = sanitizeStorageImage(
+    calendarId,
+    raw?.imageUrl,
+    raw?.storagePath
+  );
   return {
     monthIndex: safeIndex,
-    imageDataUrl: sanitizeImageDataUrl(raw?.imageDataUrl),
+    imageDataUrl: imageUrl ? null : sanitizeImageDataUrl(raw?.imageDataUrl),
+    imageUrl,
+    storagePath,
     fileName:
       typeof raw?.fileName === 'string' && raw.fileName.length > 0
         ? raw.fileName.slice(0, 200)
@@ -167,10 +206,17 @@ function sanitizeMonthDoc(monthIndex: number, raw?: Record<string, unknown> | nu
   };
 }
 
-function toMonthFirestorePayload(slot: MonthSlot) {
+function toMonthFirestorePayload(calendarId: string, slot: MonthSlot) {
+  const { imageUrl, storagePath } = sanitizeStorageImage(
+    calendarId,
+    slot.imageUrl,
+    slot.storagePath
+  );
   return {
     monthIndex: Math.max(0, Math.min(11, Math.round(slot.monthIndex))),
-    imageDataUrl: sanitizeImageDataUrl(slot.imageDataUrl),
+    imageDataUrl: imageUrl ? null : sanitizeImageDataUrl(slot.imageDataUrl),
+    imageUrl,
+    storagePath,
     fileName:
       typeof slot.fileName === 'string' && slot.fileName.length > 0
         ? slot.fileName.slice(0, 200)
@@ -235,9 +281,9 @@ export async function ensureCalendarInitialized(
 
   if (seed?.months) {
     for (const slot of seed.months) {
-      if (slot.imageDataUrl || slot.caption.trim()) {
+      if (slot.imageUrl || slot.imageDataUrl || slot.caption.trim()) {
         const mRef = doc(db, 'calendars', calendarId, 'months', String(slot.monthIndex));
-        batch.set(mRef, toMonthFirestorePayload(slot));
+        batch.set(mRef, toMonthFirestorePayload(calendarId, slot));
       }
     }
   }
@@ -306,7 +352,7 @@ export async function saveMonthSlotRemote(
   slot: MonthSlot
 ): Promise<void> {
   const mRef = doc(db, 'calendars', calendarId, 'months', String(slot.monthIndex));
-  await setDoc(mRef, toMonthFirestorePayload(slot));
+  await setDoc(mRef, toMonthFirestorePayload(calendarId, slot));
 }
 
 export async function saveMonthSlotsBatchRemote(
@@ -317,7 +363,7 @@ export async function saveMonthSlotsBatchRemote(
   const batch = writeBatch(db);
   for (const slot of slots) {
     const mRef = doc(db, 'calendars', calendarId, 'months', String(slot.monthIndex));
-    batch.set(mRef, toMonthFirestorePayload(slot));
+    batch.set(mRef, toMonthFirestorePayload(calendarId, slot));
   }
   await batch.commit();
 }
@@ -391,7 +437,7 @@ export async function resetCalendarRemote(
   const emptyMonths = createEmptyMonths();
   for (const slot of emptyMonths) {
     const mRef = doc(db, 'calendars', calendarId, 'months', String(slot.monthIndex));
-    batch.set(mRef, toMonthFirestorePayload(slot));
+    batch.set(mRef, toMonthFirestorePayload(calendarId, slot));
   }
 
   for (const id of existingPersonalDateIds) {
@@ -454,7 +500,7 @@ export function subscribeToCalendar(
       snap.forEach((docSnap) => {
         const idx = Number(docSnap.id);
         if (Number.isInteger(idx) && idx >= 0 && idx <= 11) {
-          next[idx] = sanitizeMonthDoc(idx, docSnap.data() as Record<string, unknown>);
+          next[idx] = sanitizeMonthDoc(calendarId, idx, docSnap.data() as Record<string, unknown>);
         }
       });
       callbacks.onMonths(next, {

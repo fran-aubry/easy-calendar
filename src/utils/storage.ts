@@ -11,6 +11,8 @@ export function createEmptyMonths(): MonthSlot[] {
   return Array.from({ length: 12 }, (_, idx) => ({
     monthIndex: idx,
     imageDataUrl: null,
+    imageUrl: null,
+    storagePath: null,
     fileName: undefined,
     fit: 'cover',
     focalPoint: 'center',

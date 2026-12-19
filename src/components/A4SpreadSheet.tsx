@@ -1,10 +1,11 @@
 import React from 'react';
-import { ImagePlus } from 'lucide-react';
-import type {
-  CalendarSettings,
-  HolidayEntry,
-  MonthSlot,
-  PersonalDate,
+import { ImagePlus, Loader2 } from 'lucide-react';
+import {
+  getMonthImageSrc,
+  type CalendarSettings,
+  type HolidayEntry,
+  type MonthSlot,
+  type PersonalDate,
 } from '../types/calendar';
 import {
   buildMonthGrid,
@@ -25,6 +26,7 @@ interface A4SpreadSheetProps {
   personalDatesMap: Map<string, PersonalDate[]>;
   onClickDay?: (month: number, day: number) => void;
   onClickEmptyPhoto?: (monthIndex: number) => void;
+  uploadingProgress?: number;
 }
 
 export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
@@ -34,6 +36,7 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
   personalDatesMap,
   onClickDay,
   onClickEmptyPhoto,
+  uploadingProgress,
 }) => {
   const { monthIndex } = monthSlot;
   const { cells, rowCount } = buildMonthGrid(
@@ -61,6 +64,8 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
   const calMarginX = (settings.calendarMarginMm / 210) * 100;
   const calTop = ((148.5 + calTopGapMm) / 297) * 100;
   const calBottom = (settings.calendarMarginMm / 297) * 100;
+
+  const monthImageSrc = getMonthImageSrc(monthSlot);
 
   const objectPosition =
     monthSlot.focalPoint === 'top'
@@ -129,19 +134,20 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
             <div
               className="a4-photo-mat"
               onClick={() => {
-                if (!monthSlot.imageDataUrl && onClickEmptyPhoto) {
+                if (!monthImageSrc && uploadingProgress === undefined && onClickEmptyPhoto) {
                   onClickEmptyPhoto(monthIndex);
                 }
               }}
               style={{
-                cursor: !monthSlot.imageDataUrl ? 'pointer' : 'default',
+                cursor:
+                  !monthImageSrc && uploadingProgress === undefined ? 'pointer' : 'default',
                 borderRadius: settings.photoMarginMm === 0 ? '0px' : '4px',
                 backgroundColor: c.pageBackground,
               }}
             >
-              {monthSlot.imageDataUrl ? (
+              {monthImageSrc ? (
                 <img
-                  src={monthSlot.imageDataUrl}
+                  src={monthImageSrc}
                   alt={`${monthLabel} photo`}
                   style={{
                     objectFit: monthSlot.fit,
@@ -160,6 +166,25 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
                   <span style={{ fontSize: 10, opacity: 0.8 }}>
                     Click to upload
                   </span>
+                </div>
+              )}
+
+              {uploadingProgress !== undefined && (
+                <div className="photo-upload-overlay" role="status" aria-live="polite">
+                  <div className="photo-upload-pill">
+                    <Loader2 size={15} className="spin" />
+                    <span className="type-label-md">
+                      {uploadingProgress > 0
+                        ? `Uploading ${uploadingProgress}%`
+                        : 'Uploading…'}
+                    </span>
+                  </div>
+                  <div className="photo-upload-bar">
+                    <div
+                      className="photo-upload-bar-fill"
+                      style={{ width: `${Math.max(8, uploadingProgress)}%` }}
+                    />
+                  </div>
                 </div>
               )}
             </div>

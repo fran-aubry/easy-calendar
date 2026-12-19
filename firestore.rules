@@ -41,14 +41,22 @@ rules_version = '2';
 //
 // Subcollection: calendars/{calendarId}/months
 // Document ID: {monthId} — one of '0'..'11'
-// Fields (exact keys required on create & update):
-//   - monthIndex: int (0..11, string(monthIndex) == monthId)
-//   - imageDataUrl: null OR string (23..850000 chars, prefix data:image/{jpeg,png,webp};base64,)
-//   - fileName: null OR string (0..200 chars)
-//   - fit: string ('cover' | 'contain')
-//   - focalPoint: string ('top' | 'center' | 'bottom')
-//   - caption: string (0..200 chars)
-//   - updatedAt: timestamp (== request.time)
+// Fields (required keys: monthIndex, imageDataUrl, fileName, fit, focalPoint,
+//   caption, updatedAt; optional paired keys: imageUrl, storagePath):
+//   - monthIndex: int (required, 0..11, string(monthIndex) == monthId)
+//   - imageDataUrl: null OR string (required, 23..850000 chars, prefix data:image/{jpeg,png,webp};base64,;
+//       must be null when imageUrl/storagePath are non-null)
+//   - imageUrl: null OR string (optional, paired with storagePath; <= 2048 chars,
+//       prefix https://firebasestorage.googleapis.com/v0/b/easy-calendar-atelier.firebasestorage.app/o/calendars%2F{calendarId}%2Fphotos%2F)
+//   - storagePath: null OR string (optional, paired with imageUrl; <= 200 chars,
+//       prefix calendars/{calendarId}/photos/, matches either fixed slot
+//       ^calendars/[A-Za-z0-9_-]{12,48}/photos/([0-9]|10|11)$ or legacy
+//       ^calendars/[A-Za-z0-9_-]{12,48}/photos/[A-Za-z0-9_-]{8,64}\.(jpg|jpeg|png|webp)$)
+//   - fileName: null OR string (required, 0..200 chars)
+//   - fit: string (required, 'cover' | 'contain')
+//   - focalPoint: string (required, 'top' | 'center' | 'bottom')
+//   - caption: string (required, 0..200 chars)
+//   - updatedAt: timestamp (required, == request.time)
 //
 // Subcollection: calendars/{calendarId}/personalDates
 // Document ID: {dateId} — matches ^[A-Za-z0-9_-]{4,64}$
@@ -126,6 +134,43 @@ service cloud.firestore {
           val[0:22] == 'data:image/png;base64,' ||
           val[0:23] == 'data:image/webp;base64,'
         )
+      );
+    }
+
+    // Validate Cloud Storage object path scoped to this calendar's photos/ folder
+    // (fixed 12-slot format '0'..'11' or legacy '{photoId}.{ext}' format).
+    function isValidStoragePath(calendarId, val) {
+      let prefix = 'calendars/' + calendarId + '/photos/';
+      return val is string &&
+             val.size() > prefix.size() &&
+             val.size() <= 200 &&
+             val[0:prefix.size()] == prefix &&
+             (
+               val.matches('^calendars/[A-Za-z0-9_-]{12,48}/photos/([0-9]|10|11)$') ||
+               val.matches('^calendars/[A-Za-z0-9_-]{12,48}/photos/[A-Za-z0-9_-]{8,64}\\.(jpg|jpeg|png|webp)$')
+             );
+    }
+
+    // Validate Firebase Cloud Storage download URL using O(1) prefix slicing (no regex on long URLs).
+    function isValidImageUrl(calendarId, val) {
+      let prefix = 'https://firebasestorage.googleapis.com/v0/b/easy-calendar-atelier.firebasestorage.app/o/calendars%2F' + calendarId + '%2Fphotos%2F';
+      return val is string &&
+             val.size() > prefix.size() &&
+             val.size() <= 2048 &&
+             val[0:prefix.size()] == prefix;
+    }
+
+    // Validate optional paired Cloud Storage photo fields (imageUrl & storagePath).
+    // Either both are absent/null, OR both are valid non-null strings and imageDataUrl is null.
+    function isValidMonthPhotoStorage(calendarId, data) {
+      let hasImageUrl = 'imageUrl' in data && data.imageUrl != null;
+      let hasStoragePath = 'storagePath' in data && data.storagePath != null;
+      return (!hasImageUrl && !hasStoragePath) || (
+        hasImageUrl &&
+        hasStoragePath &&
+        data.imageDataUrl == null &&
+        isValidImageUrl(calendarId, data.imageUrl) &&
+        isValidStoragePath(calendarId, data.storagePath)
       );
     }
 
@@ -246,10 +291,22 @@ service cloud.firestore {
              data.createdAt == existing.createdAt;
     }
 
-    function isValidMonthDoc(monthId, data) {
-      return hasExactKeys(data, [
+    function isValidMonthDoc(calendarId, monthId, data) {
+      return data is map &&
+             data.keys().hasAll([
                'monthIndex',
                'imageDataUrl',
+               'fileName',
+               'fit',
+               'focalPoint',
+               'caption',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'monthIndex',
+               'imageDataUrl',
+               'imageUrl',
+               'storagePath',
                'fileName',
                'fit',
                'focalPoint',
@@ -259,6 +316,7 @@ service cloud.firestore {
              isIntInRange(data.monthIndex, 0, 11) &&
              string(data.monthIndex) == monthId &&
              isValidImageDataUrl(data.imageDataUrl) &&
+             isValidMonthPhotoStorage(calendarId, data) &&
              (data.fileName == null || isStringWithLength(data.fileName, 0, 200)) &&
              data.fit is string &&
              data.fit in ['cover', 'contain'] &&
@@ -356,10 +414,10 @@ service cloud.firestore {
         // Listing the 12 month slots is required for onSnapshot on this calendar.
         allow get, list: if isValidCalendarId(calendarId);
 
-        // Clearing a photo sets imageDataUrl to null rather than deleting the slot.
+        // Clearing a photo sets imageDataUrl/imageUrl/storagePath to null rather than deleting the slot.
         allow create, update: if isValidCalendarId(calendarId) &&
                                  isValidMonthId(monthId) &&
-                                 isValidMonthDoc(monthId, request.resource.data);
+                                 isValidMonthDoc(calendarId, monthId, request.resource.data);
         allow delete: if false;
       }
 

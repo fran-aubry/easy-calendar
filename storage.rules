@@ -1,0 +1,54 @@
+rules_version = '2';
+
+// ===============================================================
+// Easy Calendar — Firebase Cloud Storage Rules (Open Capability-URL Access)
+// ===============================================================
+//
+// Each calendar is capped to at most 12 fixed photo slots:
+//   calendars/{calendarId}/photos/{slotId}  (slotId in '0'..'11')
+//
+// Protections:
+//   - Hard cap of 12 files per calendar (replacements overwrite in place)
+//   - Max 10 MiB per file, raster JPEG/PNG/WebP content types only
+//   - Directory listing/enumeration is disabled
+//   - Protected by Firebase App Check (reCAPTCHA v3)
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isValidCalendarId(calendarId) {
+      return calendarId.matches('^[A-Za-z0-9_-]{12,48}$');
+    }
+
+    function isValidSlotId(slotId) {
+      return slotId in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'];
+    }
+
+    function isLegacyPhotoFileName(fileName) {
+      return fileName.matches('^[A-Za-z0-9_-]{8,64}\\.(jpg|jpeg|png|webp)$');
+    }
+
+    match /calendars/{calendarId}/photos/{objectId} {
+      allow get: if isValidCalendarId(calendarId) &&
+                    (isValidSlotId(objectId) || isLegacyPhotoFileName(objectId));
+      allow list: if false;
+
+      // Only allow writes to the 12 fixed slots, up to 10 MiB
+      allow create, update: if isValidCalendarId(calendarId) &&
+                               isValidSlotId(objectId) &&
+                               request.resource != null &&
+                               request.resource.size <= 10 * 1024 * 1024 &&
+                               request.resource.contentType in [
+                                 'image/jpeg',
+                                 'image/png',
+                                 'image/webp'
+                               ];
+
+      allow delete: if isValidCalendarId(calendarId) &&
+                       (isValidSlotId(objectId) || isLegacyPhotoFileName(objectId));
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

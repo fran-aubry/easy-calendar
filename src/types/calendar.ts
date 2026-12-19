@@ -38,11 +38,19 @@ export interface PageColors {
 
 export interface MonthSlot {
   monthIndex: number; // 0 = Jan, 11 = Dec
-  imageDataUrl: string | null;
+  imageDataUrl: string | null; // Legacy inline data URL or generated sample plate
+  imageUrl?: string | null; // Firebase Cloud Storage download URL (full original quality)
+  storagePath?: string | null; // Firebase Cloud Storage object path
   fileName?: string;
   fit: ImageFit;
   focalPoint: FocalPoint;
   caption: string;
+}
+
+export function getMonthImageSrc(
+  slot: Pick<MonthSlot, 'imageUrl' | 'imageDataUrl'>
+): string | null {
+  return slot.imageUrl || slot.imageDataUrl || null;
 }
 
 export interface PersonalDate {

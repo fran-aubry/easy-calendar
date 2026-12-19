@@ -5,17 +5,19 @@ import {
   Download,
   Frame,
   ImagePlus,
+  Loader2,
   Ruler,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type {
-  CalendarSettings,
-  FocalPoint,
-  HolidayEntry,
-  ImageFit,
-  MonthSlot,
-  PersonalDate,
+import {
+  getMonthImageSrc,
+  type CalendarSettings,
+  type FocalPoint,
+  type HolidayEntry,
+  type ImageFit,
+  type MonthSlot,
+  type PersonalDate,
 } from '../types/calendar';
 import { getMonthNames, getMonthShortNames } from '../utils/calendarMath';
 import { getCountryName } from '../utils/holidays';
@@ -40,6 +42,7 @@ interface SpreadWorkbenchProps {
   onRemovePersonalDate: (id: string) => void;
   onExportSingleMonth: (monthIndex: number) => void;
   isExporting: boolean;
+  uploadingProgress?: number;
 }
 
 export const SpreadWorkbench: React.FC<SpreadWorkbenchProps> = ({
@@ -60,6 +63,7 @@ export const SpreadWorkbench: React.FC<SpreadWorkbenchProps> = ({
   onRemovePersonalDate,
   onExportSingleMonth,
   isExporting,
+  uploadingProgress,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [prefillDate, setPrefillDate] = useState<{ month: number; day: number } | null>(
@@ -163,7 +167,7 @@ export const SpreadWorkbench: React.FC<SpreadWorkbenchProps> = ({
                 className={`month-pill ${selectedMonth === idx ? 'is-active' : ''}`}
                 onClick={() => onSelectMonth(idx)}
               >
-                {months[idx].imageDataUrl && <span className="month-pill-indicator" />}
+                {getMonthImageSrc(months[idx]) && <span className="month-pill-indicator" />}
                 <span>{short}</span>
               </button>
             ))}
@@ -176,6 +180,7 @@ export const SpreadWorkbench: React.FC<SpreadWorkbenchProps> = ({
             personalDatesMap={personalDatesMap}
             onClickDay={handleDayClick}
             onClickEmptyPhoto={() => fileInputRef.current?.click()}
+            uploadingProgress={uploadingProgress}
           />
 
           <div
@@ -224,15 +229,30 @@ export const SpreadWorkbench: React.FC<SpreadWorkbenchProps> = ({
                 className="btn btn-primary btn-sm"
                 style={{ flex: 1 }}
                 onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingProgress !== undefined}
               >
-                {slot.imageDataUrl ? <Upload size={14} /> : <ImagePlus size={14} />}
-                <span>{slot.imageDataUrl ? 'Replace photo' : 'Upload photo'}</span>
+                {uploadingProgress !== undefined ? (
+                  <>
+                    <Loader2 size={14} className="spin" />
+                    <span>
+                      {uploadingProgress > 0
+                        ? `Uploading ${uploadingProgress}%`
+                        : 'Uploading…'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {getMonthImageSrc(slot) ? <Upload size={14} /> : <ImagePlus size={14} />}
+                    <span>{getMonthImageSrc(slot) ? 'Replace photo' : 'Upload photo'}</span>
+                  </>
+                )}
               </button>
-              {slot.imageDataUrl && (
+              {getMonthImageSrc(slot) && (
                 <button
                   type="button"
                   className="btn btn-danger-ghost btn-sm"
                   onClick={() => onRemoveImage(selectedMonth)}
+                  disabled={uploadingProgress !== undefined}
                   title="Remove photo"
                 >
                   <Trash2 size={14} />

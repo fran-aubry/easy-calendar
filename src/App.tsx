@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Link2, RotateCcw } from 'lucide-react';
-import type {
-  CalendarSettings,
-  HolidayEntry,
-  MonthSlot,
-  PersonalDate,
+import {
+  getMonthImageSrc,
+  type CalendarSettings,
+  type HolidayEntry,
+  type MonthSlot,
+  type PersonalDate,
 } from './types/calendar';
 import {
   createEmptyMonths,
@@ -46,10 +47,14 @@ import {
   getHolidaysForYear,
 } from './utils/holidays';
 import {
-  compressImageFile,
   ensureFirestoreSafeDataUrl,
   generateBotanicalSampleImage,
 } from './utils/imageProcessor';
+import {
+  deleteCalendarPhoto,
+  pickStorageSlotId,
+  uploadCalendarPhoto,
+} from './utils/storageUpload';
 import { ensureGoogleFontLoaded } from './utils/googleFonts';
 import { exportCalendarPdf } from './utils/pdfExporter';
 import { AtelierHeader, type StudioView } from './components/AtelierHeader';
@@ -126,6 +131,7 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<StudioView>(initialRoute.view);
   const [selectedMonth, setSelectedMonth] = useState<number>(0);
   const [isProcessingImages, setIsProcessingImages] = useState(false);
+  const [uploadingMonths, setUploadingMonths] = useState<Record<number, number>>({});
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [exportState, setExportState] = useState<{
     active: boolean;
@@ -147,6 +153,7 @@ export const App: React.FC = () => {
   personalDatesRef.current = personalDates;
 
   const activeWritesRef = useRef(0);
+  const calendarInitPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const settingsTimerRef = useRef<number | null>(null);
   const pendingSettingsPayloadRef = useRef<{
     calendarId: string;
@@ -372,7 +379,8 @@ export const App: React.FC = () => {
       }
     };
 
-    void init();
+    const initPromise = init();
+    calendarInitPromiseRef.current = initPromise;
 
     const unsubscribe = subscribeToCalendar(calendarId, {
       onSettings: (remoteSettings, meta) => {
@@ -476,7 +484,7 @@ export const App: React.FC = () => {
   }, [personalDates]);
 
   const uploadedCount = useMemo(
-    () => months.filter((m) => Boolean(m.imageDataUrl)).length,
+    () => months.filter((m) => Boolean(getMonthImageSrc(m))).length,
     [months]
   );
 
@@ -583,15 +591,38 @@ export const App: React.FC = () => {
   const handleUploadSingle = useCallback(
     async (monthIndex: number, file: File) => {
       setIsProcessingImages(true);
+      setUploadingMonths((prev) => ({ ...prev, [monthIndex]: 0 }));
       const targetCalendarId = calendarIdRef.current;
       try {
-        const dataUrl = await compressImageFile(file);
+        // Ensure parent calendar doc exists in Firestore before Storage upload
+        await calendarInitPromiseRef.current;
         const currentSlot = monthsRef.current[monthIndex];
         if (!currentSlot) return;
+        const previousStoragePath = currentSlot.storagePath;
+        const slotId = pickStorageSlotId(
+          monthIndex,
+          previousStoragePath,
+          monthsRef.current.map((m) => m.storagePath)
+        );
+        const { imageUrl, storagePath } = await uploadCalendarPhoto(
+          targetCalendarId,
+          slotId,
+          file,
+          (percent) => {
+            setUploadingMonths((prev) =>
+              prev[monthIndex] === percent ? prev : { ...prev, [monthIndex]: percent }
+            );
+          }
+        );
+
+        const latestSlot = monthsRef.current[monthIndex];
+        if (!latestSlot) return;
 
         const nextSlot: MonthSlot = {
-          ...currentSlot,
-          imageDataUrl: dataUrl,
+          ...latestSlot,
+          imageDataUrl: null,
+          imageUrl,
+          storagePath,
           fileName: file.name,
         };
         const nextMonths = monthsRef.current.map((m) =>
@@ -604,12 +635,21 @@ export const App: React.FC = () => {
           () => saveMonthSlotRemote(targetCalendarId, nextSlot),
           'Could not sync photo to cloud'
         );
+        if (previousStoragePath && previousStoragePath !== storagePath) {
+          void deleteCalendarPhoto(previousStoragePath);
+        }
         showToast(
           `Updated ${new Date(2025, monthIndex, 1).toLocaleString('en', { month: 'long' })}`
         );
-      } catch {
-        showToast('Could not load that image');
+      } catch (err) {
+        console.error('Photo upload failed:', err);
+        showToast('Could not upload that photo');
       } finally {
+        setUploadingMonths((prev) => {
+          const next = { ...prev };
+          delete next[monthIndex];
+          return next;
+        });
         setIsProcessingImages(false);
       }
     },
@@ -620,31 +660,75 @@ export const App: React.FC = () => {
     async (files: File[]) => {
       setIsProcessingImages(true);
       const targetCalendarId = calendarIdRef.current;
+      let targetIndices: number[] = [];
       try {
+        await calendarInitPromiseRef.current;
         const limited = files.slice(0, 12);
-        const compressed = await Promise.all(
-          limited.map(async (f) => ({
-            name: f.name,
-            dataUrl: await compressImageFile(f),
-          }))
-        );
 
-        const nextMonths = [...monthsRef.current];
-        const emptyIndices = nextMonths
-          .filter((m) => !m.imageDataUrl)
+        const currentMonths = monthsRef.current;
+        const emptyIndices = currentMonths
+          .filter((m) => !getMonthImageSrc(m))
           .map((m) => m.monthIndex);
 
         const targets =
-          emptyIndices.length >= compressed.length
-            ? emptyIndices.slice(0, compressed.length)
-            : Array.from({ length: compressed.length }, (_, i) => i);
+          emptyIndices.length >= limited.length
+            ? emptyIndices.slice(0, limited.length)
+            : Array.from({ length: limited.length }, (_, i) => i);
+        targetIndices = targets;
 
+        setUploadingMonths((prev) => {
+          const next = { ...prev };
+          for (const mIdx of targets) next[mIdx] = 0;
+          return next;
+        });
+
+        // Pre-allocate distinct Storage slot IDs (0..11) for each target month
+        const allocatedPaths: Array<string | null | undefined> = currentMonths.map(
+          (m) => m.storagePath
+        );
+        const targetSlotIds = targets.map((mIdx) => {
+          const slotId = pickStorageSlotId(
+            mIdx,
+            currentMonths[mIdx]?.storagePath,
+            allocatedPaths
+          );
+          allocatedPaths[mIdx] = `calendars/${targetCalendarId}/photos/${slotId}`;
+          return slotId;
+        });
+
+        const uploaded = await Promise.all(
+          limited.map(async (f, i) => {
+            const mIdx = targets[i];
+            return {
+              name: f.name,
+              ...(await uploadCalendarPhoto(
+                targetCalendarId,
+                targetSlotIds[i],
+                f,
+                (percent) => {
+                  setUploadingMonths((prev) =>
+                    prev[mIdx] === percent ? prev : { ...prev, [mIdx]: percent }
+                  );
+                }
+              )),
+            };
+          })
+        );
+
+        const nextMonths = [...monthsRef.current];
         const changedSlots: MonthSlot[] = [];
+        const replacedStoragePaths: string[] = [];
         targets.forEach((mIdx, i) => {
+          const prevPath = nextMonths[mIdx].storagePath;
+          if (prevPath && prevPath !== uploaded[i].storagePath) {
+            replacedStoragePaths.push(prevPath);
+          }
           const updated: MonthSlot = {
             ...nextMonths[mIdx],
-            imageDataUrl: compressed[i].dataUrl,
-            fileName: compressed[i].name,
+            imageDataUrl: null,
+            imageUrl: uploaded[i].imageUrl,
+            storagePath: uploaded[i].storagePath,
+            fileName: uploaded[i].name,
           };
           nextMonths[mIdx] = updated;
           changedSlots.push(updated);
@@ -657,13 +741,22 @@ export const App: React.FC = () => {
           () => saveMonthSlotsBatchRemote(targetCalendarId, changedSlots),
           'Could not sync photos to cloud'
         );
+        for (const oldPath of replacedStoragePaths) {
+          void deleteCalendarPhoto(oldPath);
+        }
 
         showToast(
-          `Added ${compressed.length} photo${compressed.length > 1 ? 's' : ''}`
+          `Added ${uploaded.length} photo${uploaded.length > 1 ? 's' : ''}`
         );
-      } catch {
-        showToast('Some images could not be loaded');
+      } catch (err) {
+        console.error('Bulk photo upload failed:', err);
+        showToast('Some images could not be uploaded');
       } finally {
+        setUploadingMonths((prev) => {
+          const next = { ...prev };
+          for (const mIdx of targetIndices) delete next[mIdx];
+          return next;
+        });
         setIsProcessingImages(false);
       }
     },
@@ -675,10 +768,13 @@ export const App: React.FC = () => {
       const targetCalendarId = calendarIdRef.current;
       const currentSlot = monthsRef.current[monthIndex];
       if (!currentSlot) return;
+      const previousStoragePath = currentSlot.storagePath;
 
       const nextSlot: MonthSlot = {
         ...currentSlot,
         imageDataUrl: null,
+        imageUrl: null,
+        storagePath: null,
         fileName: undefined,
       };
       const nextMonths = monthsRef.current.map((m) =>
@@ -691,6 +787,9 @@ export const App: React.FC = () => {
         () => saveMonthSlotRemote(targetCalendarId, nextSlot),
         'Could not remove photo'
       );
+      if (previousStoragePath) {
+        void deleteCalendarPhoto(previousStoragePath);
+      }
     },
     [runTrackedWrite]
   );
@@ -722,6 +821,9 @@ export const App: React.FC = () => {
   const handleLoadSamples = useCallback(() => {
     setIsProcessingImages(true);
     const targetCalendarId = calendarIdRef.current;
+    const previousStoragePaths = monthsRef.current
+      .map((m) => m.storagePath)
+      .filter((p): p is string => Boolean(p));
     window.setTimeout(() => {
       void (async () => {
         try {
@@ -732,6 +834,8 @@ export const App: React.FC = () => {
               return {
                 monthIndex: idx,
                 imageDataUrl: safeUrl,
+                imageUrl: null,
+                storagePath: null,
                 fileName: `sample-${idx + 1}.jpg`,
                 fit: 'cover' as const,
                 focalPoint: 'center' as const,
@@ -745,6 +849,9 @@ export const App: React.FC = () => {
             () => saveMonthSlotsBatchRemote(targetCalendarId, generated),
             'Could not sync sample photos'
           );
+          for (const oldPath of previousStoragePaths) {
+            void deleteCalendarPhoto(oldPath);
+          }
           showToast('Loaded 12 sample photos');
         } finally {
           setIsProcessingImages(false);
@@ -755,6 +862,9 @@ export const App: React.FC = () => {
 
   const handleClearAllImages = useCallback(() => {
     const targetCalendarId = calendarIdRef.current;
+    const previousStoragePaths = monthsRef.current
+      .map((m) => m.storagePath)
+      .filter((p): p is string => Boolean(p));
     const empty = createEmptyMonths();
     monthsRef.current = empty;
     setMonths(empty);
@@ -762,6 +872,9 @@ export const App: React.FC = () => {
       () => saveMonthSlotsBatchRemote(targetCalendarId, empty),
       'Could not clear photos'
     );
+    for (const oldPath of previousStoragePaths) {
+      void deleteCalendarPhoto(oldPath);
+    }
     showToast('Cleared all photos');
   }, [runTrackedWrite, showToast]);
 
@@ -825,6 +938,9 @@ export const App: React.FC = () => {
     const freshSettings = createDefaultSharedSettings();
     const emptyMonths = createEmptyMonths();
     const existingIds = personalDatesRef.current.map((d) => d.id);
+    const previousStoragePaths = monthsRef.current
+      .map((m) => m.storagePath)
+      .filter((p): p is string => Boolean(p));
 
     // Cancel any queued debounced edits
     if (settingsTimerRef.current !== null) {
@@ -850,6 +966,9 @@ export const App: React.FC = () => {
       () => resetCalendarRemote(targetCalendarId, freshSettings, existingIds),
       'Could not reset calendar'
     );
+    for (const oldPath of previousStoragePaths) {
+      void deleteCalendarPhoto(oldPath);
+    }
     showToast('Calendar reset');
   }, [runTrackedWrite, showToast]);
 
@@ -989,6 +1108,7 @@ export const App: React.FC = () => {
             onLoadSamples={handleLoadSamples}
             onClearAllImages={handleClearAllImages}
             isProcessingImages={isProcessingImages}
+            uploadingMonths={uploadingMonths}
           />
         )}
 
@@ -1011,6 +1131,7 @@ export const App: React.FC = () => {
             onRemovePersonalDate={handleRemovePersonalDate}
             onExportSingleMonth={(idx) => void handleExportPdf([idx])}
             isExporting={exportState.active}
+            uploadingProgress={uploadingMonths[selectedMonth]}
           />
         )}
 
