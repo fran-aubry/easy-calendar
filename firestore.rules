@@ -1,0 +1,379 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Easy Calendar (Capability-URL Access)
+// ===============================================================
+//
+// Access Model:
+//   Easy Calendar uses an intentionally unauthenticated capability-URL model:
+//   each calendar lives at `/c/<calendarId>` where `calendarId` is a high-entropy,
+//   unguessable URL-safe identifier (12–48 chars). Anyone who holds the URL can
+//   view and collaboratively edit that specific calendar, while root collection
+//   enumeration (`list` on `/calendars`) and calendar/month deletion are denied.
+//
+// Collection: calendars
+// Document ID: {calendarId} — matches ^[A-Za-z0-9_-]{12,48}$
+// Fields (exact keys required on create & update):
+//   - schemaVersion: int (required, must equal 1)
+//   - createdAt: timestamp (required, == request.time on create, immutable on update)
+//   - updatedAt: timestamp (required, == request.time on create & update)
+//   - settings: map (required; required core keys + optional showCalendarName, showPageNumber):
+//       - year: int (required, 1970..2100)
+//       - countryCode: string (required, 2..10 chars)
+//       - language: string (required, 2..16 chars)
+//       - includeObservances: bool (required)
+//       - weekStartsOn: int (required, 0 or 1)
+//       - photoMarginMm: int (required, 0..30)
+//       - calendarMarginMm: int (required, 0..30)
+//       - showMarginGuides: bool (required)
+//       - showMonthName: bool (required)
+//       - showCalendarName: bool (optional)
+//       - showPageNumber: bool (optional)
+//       - monthFont: string (required, 1..80 chars)
+//       - daysFont: string (required, 1..80 chars)
+//       - numbersFont: string (required, 1..80 chars)
+//       - editionTitle: string (required, 0..64 chars)
+//       - colors: map (required, exact 11 keys, each string matching ^#[0-9A-Fa-f]{6}$):
+//           pageBackground, monthHeaderColor, weekdayColor, weekendColor,
+//           dayNumberColor, gridLineColor, weekendCellBg, emptyCellBg,
+//           holidayColor, holidayCellBg, observanceColor
+//
+// Subcollection: calendars/{calendarId}/months
+// Document ID: {monthId} — one of '0'..'11'
+// Fields (exact keys required on create & update):
+//   - monthIndex: int (0..11, string(monthIndex) == monthId)
+//   - imageDataUrl: null OR string (23..850000 chars, prefix data:image/{jpeg,png,webp};base64,)
+//   - fileName: null OR string (0..200 chars)
+//   - fit: string ('cover' | 'contain')
+//   - focalPoint: string ('top' | 'center' | 'bottom')
+//   - caption: string (0..200 chars)
+//   - updatedAt: timestamp (== request.time)
+//
+// Subcollection: calendars/{calendarId}/personalDates
+// Document ID: {dateId} — matches ^[A-Za-z0-9_-]{4,64}$
+// Fields (required keys: id, month, day, title, accent, createdAt; optional: icon):
+//   - id: string (required, must equal dateId)
+//   - month: int (required, 0..11)
+//   - day: int (required, 1..31)
+//   - title: string (required, 1..100 chars)
+//   - accent: string (required, 'pine' | 'terracotta' | 'burgundy')
+//   - icon: null OR string (optional, 'cake' | 'flowers' | 'gift' | 'champagne' |
+//       'heart' | 'rings' | 'baby' | 'paw' | 'airplane' | 'sun' | 'mountain' |
+//       'home' | 'teacup' | 'music' | 'graduation' | 'star')
+//   - createdAt: timestamp (required, == request.time on create, immutable on update)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Validate that a map contains all and only the expected keys.
+    function hasExactKeys(mapData, keys) {
+      return mapData is map &&
+             mapData.keys().hasOnly(keys) &&
+             mapData.keys().hasAll(keys);
+    }
+
+    // Validate a string's type and inclusive length bounds.
+    function isStringWithLength(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    // Validate an integer's type and inclusive range bounds.
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int &&
+             val >= minVal &&
+             val <= maxVal;
+    }
+
+    // Validate a 6-digit hex color string (#RRGGBB).
+    function isValidHexColor(val) {
+      return val is string &&
+             val.size() == 7 &&
+             val.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    // Validate high-entropy capability calendar ID.
+    function isValidCalendarId(calendarId) {
+      return calendarId.matches('^[A-Za-z0-9_-]{12,48}$');
+    }
+
+    // Validate month document ID ('0' through '11').
+    function isValidMonthId(monthId) {
+      return monthId in ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'];
+    }
+
+    // Validate personal date document ID.
+    function isValidDateId(dateId) {
+      return dateId.matches('^[A-Za-z0-9_-]{4,64}$');
+    }
+
+    // Validate raster image data URL using O(1) prefix slicing (avoids RE2 over ~850KB strings).
+    function isValidImageDataUrl(val) {
+      return val == null || (
+        val is string &&
+        val.size() >= 23 &&
+        val.size() <= 850000 &&
+        (
+          val[0:23] == 'data:image/jpeg;base64,' ||
+          val[0:22] == 'data:image/png;base64,' ||
+          val[0:23] == 'data:image/webp;base64,'
+        )
+      );
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidColors(colors) {
+      return hasExactKeys(colors, [
+               'pageBackground',
+               'monthHeaderColor',
+               'weekdayColor',
+               'weekendColor',
+               'dayNumberColor',
+               'gridLineColor',
+               'weekendCellBg',
+               'emptyCellBg',
+               'holidayColor',
+               'holidayCellBg',
+               'observanceColor'
+             ]) &&
+             isValidHexColor(colors.pageBackground) &&
+             isValidHexColor(colors.monthHeaderColor) &&
+             isValidHexColor(colors.weekdayColor) &&
+             isValidHexColor(colors.weekendColor) &&
+             isValidHexColor(colors.dayNumberColor) &&
+             isValidHexColor(colors.gridLineColor) &&
+             isValidHexColor(colors.weekendCellBg) &&
+             isValidHexColor(colors.emptyCellBg) &&
+             isValidHexColor(colors.holidayColor) &&
+             isValidHexColor(colors.holidayCellBg) &&
+             isValidHexColor(colors.observanceColor);
+    }
+
+    function isValidSettings(settings) {
+      return settings is map &&
+             settings.keys().hasAll([
+               'year',
+               'countryCode',
+               'language',
+               'includeObservances',
+               'weekStartsOn',
+               'photoMarginMm',
+               'calendarMarginMm',
+               'showMarginGuides',
+               'showMonthName',
+               'monthFont',
+               'daysFont',
+               'numbersFont',
+               'editionTitle',
+               'colors'
+             ]) &&
+             settings.keys().hasOnly([
+               'year',
+               'countryCode',
+               'language',
+               'includeObservances',
+               'weekStartsOn',
+               'photoMarginMm',
+               'calendarMarginMm',
+               'showMarginGuides',
+               'showMonthName',
+               'showCalendarName',
+               'showPageNumber',
+               'monthFont',
+               'daysFont',
+               'numbersFont',
+               'editionTitle',
+               'colors'
+             ]) &&
+             isIntInRange(settings.year, 1970, 2100) &&
+             isStringWithLength(settings.countryCode, 2, 10) &&
+             isStringWithLength(settings.language, 2, 16) &&
+             settings.includeObservances is bool &&
+             settings.weekStartsOn is int &&
+             (settings.weekStartsOn == 0 || settings.weekStartsOn == 1) &&
+             isIntInRange(settings.photoMarginMm, 0, 30) &&
+             isIntInRange(settings.calendarMarginMm, 0, 30) &&
+             settings.showMarginGuides is bool &&
+             settings.showMonthName is bool &&
+             (!('showCalendarName' in settings) || settings.showCalendarName is bool) &&
+             (!('showPageNumber' in settings) || settings.showPageNumber is bool) &&
+             isStringWithLength(settings.monthFont, 1, 80) &&
+             isStringWithLength(settings.daysFont, 1, 80) &&
+             isStringWithLength(settings.numbersFont, 1, 80) &&
+             isStringWithLength(settings.editionTitle, 0, 64) &&
+             isValidColors(settings.colors);
+    }
+
+    function isValidCalendarBase(data) {
+      return hasExactKeys(data, [
+               'schemaVersion',
+               'settings',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             data.schemaVersion is int &&
+             data.schemaVersion == 1 &&
+             isValidSettings(data.settings) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidCalendarCreate(data) {
+      return isValidCalendarBase(data) &&
+             data.createdAt == request.time;
+    }
+
+    function isValidCalendarUpdate(data, existing) {
+      return isValidCalendarBase(data) &&
+             data.createdAt == existing.createdAt;
+    }
+
+    function isValidMonthDoc(monthId, data) {
+      return hasExactKeys(data, [
+               'monthIndex',
+               'imageDataUrl',
+               'fileName',
+               'fit',
+               'focalPoint',
+               'caption',
+               'updatedAt'
+             ]) &&
+             isIntInRange(data.monthIndex, 0, 11) &&
+             string(data.monthIndex) == monthId &&
+             isValidImageDataUrl(data.imageDataUrl) &&
+             (data.fileName == null || isStringWithLength(data.fileName, 0, 200)) &&
+             data.fit is string &&
+             data.fit in ['cover', 'contain'] &&
+             data.focalPoint is string &&
+             data.focalPoint in ['top', 'center', 'bottom'] &&
+             isStringWithLength(data.caption, 0, 200) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    // Validate optional personal date icon identifier (null or allowed enum value).
+    function isValidPersonalDateIcon(val) {
+      return val == null || (
+        val is string &&
+        val in [
+          'cake',
+          'flowers',
+          'gift',
+          'champagne',
+          'heart',
+          'rings',
+          'baby',
+          'paw',
+          'airplane',
+          'sun',
+          'mountain',
+          'home',
+          'teacup',
+          'music',
+          'graduation',
+          'star'
+        ]
+      );
+    }
+
+    function isValidPersonalDateBase(dateId, data) {
+      return data is map &&
+             data.keys().hasAll([
+               'id',
+               'month',
+               'day',
+               'title',
+               'accent',
+               'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id',
+               'month',
+               'day',
+               'title',
+               'accent',
+               'createdAt',
+               'icon'
+             ]) &&
+             data.id is string &&
+             data.id == dateId &&
+             isIntInRange(data.month, 0, 11) &&
+             isIntInRange(data.day, 1, 31) &&
+             isStringWithLength(data.title, 1, 100) &&
+             data.accent is string &&
+             data.accent in ['pine', 'terracotta', 'burgundy'] &&
+             (!('icon' in data) || isValidPersonalDateIcon(data.icon)) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidPersonalDateCreate(dateId, data) {
+      return isValidPersonalDateBase(dateId, data) &&
+             data.createdAt == request.time;
+    }
+
+    function isValidPersonalDateUpdate(dateId, data, existing) {
+      return isValidPersonalDateBase(dateId, data) &&
+             data.createdAt == existing.createdAt;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /calendars/{calendarId} {
+      // Never allow listing/enumerating calendars at the root collection.
+      allow list: if false;
+
+      // Capability-URL read/write scoped to a valid high-entropy calendarId.
+      allow get: if isValidCalendarId(calendarId);
+      allow create: if isValidCalendarId(calendarId) &&
+                       isValidCalendarCreate(request.resource.data);
+      allow update: if isValidCalendarId(calendarId) &&
+                       isValidCalendarUpdate(request.resource.data, resource.data);
+
+      // Prevent deletion of shared calendar documents.
+      allow delete: if false;
+
+      match /months/{monthId} {
+        // Listing the 12 month slots is required for onSnapshot on this calendar.
+        allow get, list: if isValidCalendarId(calendarId);
+
+        // Clearing a photo sets imageDataUrl to null rather than deleting the slot.
+        allow create, update: if isValidCalendarId(calendarId) &&
+                                 isValidMonthId(monthId) &&
+                                 isValidMonthDoc(monthId, request.resource.data);
+        allow delete: if false;
+      }
+
+      match /personalDates/{dateId} {
+        allow get, list: if isValidCalendarId(calendarId);
+        allow create: if isValidCalendarId(calendarId) &&
+                         isValidDateId(dateId) &&
+                         isValidPersonalDateCreate(dateId, request.resource.data);
+        allow update: if isValidCalendarId(calendarId) &&
+                         isValidDateId(dateId) &&
+                         isValidPersonalDateUpdate(dateId, request.resource.data, resource.data);
+        allow delete: if isValidCalendarId(calendarId) &&
+                         isValidDateId(dateId);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny — Reject all other paths and collectionGroup queries
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,194 @@
+/* Botanical Atelier Design System Tokens */
+:root {
+  /* Light Palette */
+  --color-primary: #04442C;
+  --color-on-primary: #FFFFFF;
+  --color-primary-container: #245C42;
+  --color-on-primary-container: #98D2B1;
+
+  --color-secondary: #994626;
+  --color-on-secondary: #FFFFFF;
+  --color-secondary-container: #FF956E;
+  --color-on-secondary-container: #762C0D;
+
+  --color-tertiary: #5F2B2D;
+  --color-on-tertiary: #FFFFFF;
+  --color-tertiary-container: #7B4143;
+  --color-on-tertiary-container: #FFB1B2;
+
+  --color-error: #BA1A1A;
+  --color-on-error: #FFFFFF;
+  --color-error-container: #FFDAD6;
+  --color-on-error-container: #93000A;
+
+  --color-background: #F8FAF6;
+  --color-on-background: #191C1A;
+  --color-surface: #F8FAF6;
+  --color-surface-dim: #D9DBD6;
+  --color-surface-bright: #F8FAF6;
+  --color-surface-container-lowest: #FFFFFF;
+  --color-surface-container-low: #F2F4F0;
+  --color-surface-container: #EDEEEA;
+  --color-surface-container-high: #E7E9E5;
+  --color-surface-container-highest: #E1E3DF;
+  --color-on-surface: #191C1A;
+  --color-surface-variant: #DCE5DD;
+  --color-on-surface-variant: #404943;
+
+  --color-outline: #707972;
+  --color-outline-variant: #C0C9C1;
+
+  --color-inverse-surface: #2E312F;
+  --color-inverse-on-surface: #EFF1ED;
+  --color-inverse-primary: #99D3B2;
+
+  /* Typography */
+  --font-serif: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Spacing */
+  --gutter-xs: 4px;
+  --gutter-sm: 8px;
+  --gutter-md: 16px;
+  --gutter-lg: 24px;
+  --gutter-xl: 32px;
+  --section-gap: 48px;
+  --page-margin: 32px;
+  --studio-max-width: 1280px;
+
+  /* Shapes */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* Motion */
+  --motion-state: 180ms ease-out;
+  --motion-enter: 260ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-theme='dark'] {
+  --color-primary: #99D3B2;
+  --color-on-primary: #003823;
+  --color-primary-container: #245C42;
+  --color-on-primary-container: #98D2B1;
+
+  --color-secondary: #FFB59B;
+  --color-on-secondary: #5C1A00;
+  --color-secondary-container: #7E3113;
+  --color-on-secondary-container: #FFA07F;
+
+  --color-tertiary: #FFB3B4;
+  --color-on-tertiary: #522123;
+  --color-tertiary-container: #7B4143;
+  --color-on-tertiary-container: #FFB1B2;
+
+  --color-error: #FFB4AB;
+  --color-on-error: #690005;
+  --color-error-container: #93000A;
+  --color-on-error-container: #FFDAD6;
+
+  --color-background: #111412;
+  --color-on-background: #E1E3DF;
+  --color-surface: #111412;
+  --color-surface-dim: #111412;
+  --color-surface-bright: #373A37;
+  --color-surface-container-lowest: #0C0F0D;
+  --color-surface-container-low: #191C1A;
+  --color-surface-container: #1D201E;
+  --color-surface-container-high: #282B28;
+  --color-surface-container-highest: #323533;
+  --color-on-surface: #E1E3DF;
+  --color-surface-variant: #404943;
+  --color-on-surface-variant: #C0C9C1;
+
+  --color-outline: #8A938C;
+  --color-outline-variant: #404943;
+
+  --color-inverse-surface: #E1E3DF;
+  --color-inverse-on-surface: #2E312F;
+  --color-inverse-primary: #31694E;
+}
+
+/* Type scale utility classes */
+.type-display-lg {
+  font-family: var(--font-serif);
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 46px;
+  letter-spacing: -0.5px;
+  font-variation-settings: 'opsz' 72, 'SOFT' 40;
+}
+
+.type-headline-lg {
+  font-family: var(--font-serif);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 34px;
+  letter-spacing: -0.2px;
+  font-variation-settings: 'opsz' 48, 'SOFT' 30;
+}
+
+.type-headline-md {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.1px;
+}
+
+.type-title-md {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 22px;
+  letter-spacing: 0;
+}
+
+.type-body-lg {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.type-body-md {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.type-label-lg {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: 0.1px;
+}
+
+.type-label-md {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.15px;
+}
+
+.type-mono-sm {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.4px;
+}
+
+@media (max-width: 720px) {
+  .type-display-lg {
+    font-size: 28px;
+    line-height: 34px;
+    letter-spacing: -0.25px;
+  }
+}
