@@ -82,6 +82,12 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
   const holidayPillBg = hexToRgba(c.holidayColor, 0.14);
   const observancePillBg = hexToRgba(c.observanceColor, 0.11);
 
+  const showEmptyLines = settings.showEmptyCellLines;
+  const hasDayAt = (row: number, col: number): boolean => {
+    if (row < 0 || row >= rowCount || col < 0 || col >= 7) return false;
+    return cells[row * 7 + col]?.day !== null;
+  };
+
   return (
     <div className="a4-frame-wrapper">
       <div
@@ -255,11 +261,30 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
               className="a4-days-grid"
               style={{
                 gridTemplateRows: `repeat(${rowCount}, minmax(0, 1fr))`,
-                borderTopColor: c.gridLineColor,
-                borderLeftColor: c.gridLineColor,
+                borderTop: showEmptyLines ? `1px solid ${c.gridLineColor}` : 'none',
+                borderLeft: showEmptyLines ? `1px solid ${c.gridLineColor}` : 'none',
               }}
             >
               {cells.map((cell, idx) => {
+                const r = Math.floor(idx / 7);
+                const col = idx % 7;
+                const showRightBorder = showEmptyLines || hasDayAt(r, col) || hasDayAt(r, col + 1);
+                const showBottomBorder = showEmptyLines || hasDayAt(r, col) || hasDayAt(r + 1, col);
+                const cellBorderStyle: React.CSSProperties = {
+                  borderRightColor: showRightBorder ? c.gridLineColor : 'transparent',
+                  borderBottomColor: showBottomBorder ? c.gridLineColor : 'transparent',
+                  ...(!showEmptyLines && r === 0
+                    ? {
+                        borderTop: `1px solid ${hasDayAt(0, col) ? c.gridLineColor : 'transparent'}`,
+                      }
+                    : {}),
+                  ...(!showEmptyLines && col === 0
+                    ? {
+                        borderLeft: `1px solid ${hasDayAt(r, 0) ? c.gridLineColor : 'transparent'}`,
+                      }
+                    : {}),
+                };
+
                 if (cell.day === null) {
                   return (
                     <div
@@ -267,8 +292,7 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
                       className="a4-day-cell is-empty"
                       style={{
                         backgroundColor: c.emptyCellBg,
-                        borderRightColor: c.gridLineColor,
-                        borderBottomColor: c.gridLineColor,
+                        ...cellBorderStyle,
                       }}
                     />
                   );
@@ -328,8 +352,7 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
                     className="a4-day-cell"
                     style={{
                       backgroundColor: cellBg,
-                      borderRightColor: c.gridLineColor,
-                      borderBottomColor: c.gridLineColor,
+                      ...cellBorderStyle,
                     }}
                     title={`Click to add a personal date on ${monthLabel} ${cell.day}`}
                     onClick={() => onClickDay?.(monthIndex, cell.day!)}

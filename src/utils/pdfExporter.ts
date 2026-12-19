@@ -738,25 +738,70 @@ function renderBottomCalendarHalfToPng(
   ctx.strokeStyle = colors.gridLineColor;
   ctx.lineWidth = mm(0.28);
 
-  // Outer rectangle
-  ctx.strokeRect(contentX, gridY, contentW, gridH);
+  if (settings.showEmptyCellLines) {
+    // Outer rectangle
+    ctx.strokeRect(contentX, gridY, contentW, gridH);
 
-  // Vertical lines
-  for (let c = 1; c < 7; c++) {
-    const x = contentX + c * colW;
-    ctx.beginPath();
-    ctx.moveTo(x, gridY);
-    ctx.lineTo(x, gridY + gridH);
-    ctx.stroke();
-  }
+    // Vertical lines
+    for (let c = 1; c < 7; c++) {
+      const x = contentX + c * colW;
+      ctx.beginPath();
+      ctx.moveTo(x, gridY);
+      ctx.lineTo(x, gridY + gridH);
+      ctx.stroke();
+    }
 
-  // Horizontal lines
-  for (let r = 1; r < rowCount; r++) {
-    const y = gridY + r * rowH;
-    ctx.beginPath();
-    ctx.moveTo(contentX, y);
-    ctx.lineTo(contentX + contentW, y);
-    ctx.stroke();
+    // Horizontal lines
+    for (let r = 1; r < rowCount; r++) {
+      const y = gridY + r * rowH;
+      ctx.beginPath();
+      ctx.moveTo(contentX, y);
+      ctx.lineTo(contentX + contentW, y);
+      ctx.stroke();
+    }
+  } else {
+    // Only draw grid segments bordering at least one active day cell
+    ctx.lineCap = 'square';
+    const hasDayAt = (row: number, col: number): boolean => {
+      if (row < 0 || row >= rowCount || col < 0 || col >= 7) return false;
+      return cells[row * 7 + col]?.day !== null;
+    };
+
+    // Horizontal runs (rows 0..rowCount)
+    for (let r = 0; r <= rowCount; r++) {
+      const y = gridY + r * rowH;
+      let runStart: number | null = null;
+      for (let c = 0; c <= 7; c++) {
+        const needsLine = c < 7 && (hasDayAt(r - 1, c) || hasDayAt(r, c));
+        if (needsLine && runStart === null) {
+          runStart = c;
+        } else if (!needsLine && runStart !== null) {
+          ctx.beginPath();
+          ctx.moveTo(contentX + runStart * colW, y);
+          ctx.lineTo(contentX + c * colW, y);
+          ctx.stroke();
+          runStart = null;
+        }
+      }
+    }
+
+    // Vertical runs (columns 0..7)
+    for (let c = 0; c <= 7; c++) {
+      const x = contentX + c * colW;
+      let runStart: number | null = null;
+      for (let r = 0; r <= rowCount; r++) {
+        const needsLine = r < rowCount && (hasDayAt(r, c - 1) || hasDayAt(r, c));
+        if (needsLine && runStart === null) {
+          runStart = r;
+        } else if (!needsLine && runStart !== null) {
+          ctx.beginPath();
+          ctx.moveTo(x, gridY + runStart * rowH);
+          ctx.lineTo(x, gridY + r * rowH);
+          ctx.stroke();
+          runStart = null;
+        }
+      }
+    }
   }
   ctx.restore();
 

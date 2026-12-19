@@ -40,6 +40,7 @@ export function createDefaultState(): CalendarState {
       showMonthName: true,
       showCalendarName: true,
       showPageNumber: true,
+      showEmptyCellLines: true,
       monthFont: 'Fraunces',
       daysFont: 'Plus Jakarta Sans',
       numbersFont: 'Plus Jakarta Sans',
@@ -116,6 +117,10 @@ export function loadCalendarState(): CalendarState {
           typeof savedSettings.showPageNumber === 'boolean'
             ? savedSettings.showPageNumber
             : defaults.settings.showPageNumber,
+        showEmptyCellLines:
+          typeof savedSettings.showEmptyCellLines === 'boolean'
+            ? savedSettings.showEmptyCellLines
+            : defaults.settings.showEmptyCellLines,
         monthFont:
           typeof savedSettings.monthFont === 'string' && savedSettings.monthFont.trim()
             ? savedSettings.monthFont

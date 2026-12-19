@@ -13,8 +13,10 @@
       "Content-Length",
       "ETag",
       "Cache-Control",
+      "Authorization",
       "X-Firebase-AppCheck",
-      "X-Firebase-Storage-Version"
+      "X-Firebase-Storage-Version",
+      "X-Firebase-GMPID"
     ],
     "maxAgeSeconds": 86400
   }

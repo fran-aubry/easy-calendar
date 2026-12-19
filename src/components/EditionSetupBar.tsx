@@ -397,6 +397,28 @@ export const EditionSetupBar: React.FC<EditionSetupBarProps> = ({
           <label
             className="toggle-row"
             style={{ gap: 8 }}
+            title="Show or hide grid lines around empty cells before the 1st and after the last day of the month"
+          >
+            <span
+              className="type-label-md"
+              style={{ color: 'var(--color-on-surface-variant)' }}
+            >
+              Empty cell lines
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.showEmptyCellLines}
+              className={`toggle-switch ${settings.showEmptyCellLines ? 'is-on' : ''}`}
+              onClick={() =>
+                onUpdateSettings({ showEmptyCellLines: !settings.showEmptyCellLines })
+              }
+            />
+          </label>
+
+          <label
+            className="toggle-row"
+            style={{ gap: 8 }}
             title="Show national observances and important dates alongside public holidays"
           >
             <span

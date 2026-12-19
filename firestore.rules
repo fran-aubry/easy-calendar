@@ -17,7 +17,7 @@ rules_version = '2';
 //   - schemaVersion: int (required, must equal 1)
 //   - createdAt: timestamp (required, == request.time on create, immutable on update)
 //   - updatedAt: timestamp (required, == request.time on create & update)
-//   - settings: map (required; required core keys + optional showCalendarName, showPageNumber, weekdayAlign):
+//   - settings: map (required; required core keys + optional showCalendarName, showPageNumber, showEmptyCellLines, weekdayAlign):
 //       - year: int (required, 1970..2100)
 //       - countryCode: string (required, 2..10 chars)
 //       - language: string (required, 2..16 chars)
@@ -29,6 +29,7 @@ rules_version = '2';
 //       - showMonthName: bool (required)
 //       - showCalendarName: bool (optional)
 //       - showPageNumber: bool (optional)
+//       - showEmptyCellLines: bool (optional)
 //       - monthFont: string (required, 1..80 chars)
 //       - daysFont: string (required, 1..80 chars)
 //       - numbersFont: string (required, 1..80 chars)
@@ -235,6 +236,7 @@ service cloud.firestore {
                'showMonthName',
                'showCalendarName',
                'showPageNumber',
+               'showEmptyCellLines',
                'monthFont',
                'daysFont',
                'numbersFont',
@@ -254,6 +256,7 @@ service cloud.firestore {
              settings.showMonthName is bool &&
              (!('showCalendarName' in settings) || settings.showCalendarName is bool) &&
              (!('showPageNumber' in settings) || settings.showPageNumber is bool) &&
+             (!('showEmptyCellLines' in settings) || settings.showEmptyCellLines is bool) &&
              isStringWithLength(settings.monthFont, 1, 80) &&
              isStringWithLength(settings.daysFont, 1, 80) &&
              isStringWithLength(settings.numbersFont, 1, 80) &&

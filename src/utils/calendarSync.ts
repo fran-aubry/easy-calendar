@@ -125,6 +125,10 @@ export function sanitizeSharedSettings(
       typeof raw.showPageNumber === 'boolean'
         ? raw.showPageNumber
         : defaults.showPageNumber,
+    showEmptyCellLines:
+      typeof raw.showEmptyCellLines === 'boolean'
+        ? raw.showEmptyCellLines
+        : defaults.showEmptyCellLines,
     monthFont: sanitizeFont(raw.monthFont, defaults.monthFont),
     daysFont: sanitizeFont(raw.daysFont, defaults.daysFont),
     numbersFont: sanitizeFont(raw.numbersFont, defaults.numbersFont),

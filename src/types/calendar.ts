@@ -74,6 +74,7 @@ export interface CalendarSettings {
   showMonthName: boolean;
   showCalendarName: boolean;
   showPageNumber: boolean;
+  showEmptyCellLines: boolean;
   monthFont: string;
   daysFont: string;
   numbersFont: string;
