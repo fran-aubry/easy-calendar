@@ -14,12 +14,297 @@ import {
 import { getFontCssStack, waitForFontsReady } from './googleFonts';
 import { getDateIcon } from './dateIcons';
 import { dayKey } from './holidays';
+import { getFullQualityImage, getJpegExifOrientation } from './imageProcessor';
 import { hexToRgba } from './pageColors';
+import type { jsPDF as JsPdfInstance } from 'jspdf';
 
 const A4_WIDTH_MM = 210;
 const A4_HEIGHT_MM = 297;
-const RENDER_DPI = 200; // Crisp print quality (~1654 x 2339 px)
+const HALF_HEIGHT_MM = A4_HEIGHT_MM / 2;
+const RENDER_DPI = 300; // Full 300 DPI print quality (2480 x 3508 px)
 const PX_PER_MM = RENDER_DPI / 25.4;
+
+function renderNativeImageFallback(
+  img: HTMLImageElement,
+  format: 'PNG' | 'JPEG'
+): string {
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = srcW;
+  canvas.height = srcH;
+  const ctx = canvas.getContext('2d')!;
+  if (format === 'JPEG') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, srcW, srcH);
+  }
+  ctx.drawImage(img, 0, 0, srcW, srcH);
+  const out =
+    format === 'PNG'
+      ? canvas.toDataURL('image/png')
+      : canvas.toDataURL('image/jpeg', 0.98);
+  canvas.width = 0;
+  canvas.height = 0;
+  return out;
+}
+
+function renderCaptionStripToPng(
+  caption: string,
+  widthMm: number,
+  heightMm: number,
+  photoMarginMm: number,
+  monthFontStack: string,
+  textColor: string,
+  bgColor: string
+): string {
+  const mm = (val: number) => val * PX_PER_MM;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(mm(widthMm)));
+  canvas.height = Math.max(1, Math.round(mm(heightMm)));
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.font = `italic 400 ${mm(3.1)}px ${monthFontStack}`;
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const captionPadRight = photoMarginMm === 0 ? mm(5) : 0;
+  const safeCaption =
+    wrapTextLines(ctx, caption.trim(), canvas.width - captionPadRight)[0] || '';
+  ctx.fillText(safeCaption, canvas.width - captionPadRight, canvas.height * 0.62);
+
+  const out = canvas.toDataURL('image/png');
+  canvas.width = 0;
+  canvas.height = 0;
+  return out;
+}
+
+function renderEmptyTopPlateToPng(
+  photoMatXMm: number,
+  photoMatYMm: number,
+  photoMatWMm: number,
+  photoMatHMm: number,
+  matRadiusMm: number,
+  monthLabel: string,
+  year: number,
+  monthFontStack: string,
+  bgColor: string,
+  textColor: string
+): string {
+  const mm = (val: number) => val * PX_PER_MM;
+  const widthPx = Math.round(A4_WIDTH_MM * PX_PER_MM);
+  const halfPagePx = Math.round(HALF_HEIGHT_MM * PX_PER_MM);
+  const canvas = document.createElement('canvas');
+  canvas.width = widthPx;
+  canvas.height = halfPagePx;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, widthPx, halfPagePx);
+
+  ctx.save();
+  drawRoundedRectPath(
+    ctx,
+    mm(photoMatXMm),
+    mm(photoMatYMm),
+    mm(photoMatWMm),
+    mm(photoMatHMm),
+    mm(matRadiusMm)
+  );
+  ctx.clip();
+  drawEmptyPhotoPlate(
+    ctx,
+    mm(photoMatXMm),
+    mm(photoMatYMm),
+    mm(photoMatWMm),
+    mm(photoMatHMm),
+    monthLabel,
+    year,
+    monthFontStack,
+    bgColor,
+    textColor,
+    mm
+  );
+  ctx.restore();
+
+  const out = canvas.toDataURL('image/png');
+  canvas.width = 0;
+  canvas.height = 0;
+  return out;
+}
+
+async function addTopHalfToPdf(
+  pdf: JsPdfInstance,
+  slot: MonthSlot,
+  settings: CalendarSettings
+): Promise<void> {
+  const monthNames = getMonthNames(settings.language);
+  const localizedMonthName = monthNames[slot.monthIndex] || MONTH_NAMES[slot.monthIndex];
+  const monthFontStack = getFontCssStack(settings.monthFont);
+  const colors = settings.colors;
+
+  const photoMarginMm = settings.photoMarginMm;
+  const photoAreaX = photoMarginMm;
+  const photoAreaY = photoMarginMm;
+  const photoAreaW = Math.max(40, A4_WIDTH_MM - photoMarginMm * 2);
+  const photoAreaH = Math.max(30, HALF_HEIGHT_MM - photoMarginMm);
+
+  const hasCaption = slot.caption.trim().length > 0;
+  const captionAreaH = hasCaption ? 5.5 : 0;
+  const photoMatX = photoAreaX;
+  const photoMatY = photoAreaY;
+  const photoMatW = photoAreaW;
+  const photoMatH = Math.max(20, photoAreaH - captionAreaH);
+  const matRadius = photoMarginMm === 0 ? 0 : 1.4;
+
+  const sourceDataUrl = getFullQualityImage(slot.imageDataUrl);
+  let drewImage = false;
+
+  if (sourceDataUrl) {
+    try {
+      const img = await loadImage(sourceDataUrl);
+      const srcW = img.naturalWidth || img.width;
+      const srcH = img.naturalHeight || img.height;
+      const imgAspect = srcW / srcH;
+      const boxAspect = photoMatW / photoMatH;
+
+      let drawW = photoMatW;
+      let drawH = photoMatH;
+      let drawX = photoMatX;
+      let drawY = photoMatY;
+
+      if (slot.fit === 'cover') {
+        if (imgAspect > boxAspect) {
+          drawH = photoMatH;
+          drawW = photoMatH * imgAspect;
+          drawX = photoMatX + (photoMatW - drawW) / 2;
+          drawY = photoMatY;
+        } else {
+          drawW = photoMatW;
+          drawH = photoMatW / imgAspect;
+          drawX = photoMatX;
+          if (slot.focalPoint === 'top') {
+            drawY = photoMatY;
+          } else if (slot.focalPoint === 'bottom') {
+            drawY = photoMatY + (photoMatH - drawH);
+          } else {
+            drawY = photoMatY + (photoMatH - drawH) / 2;
+          }
+        }
+      } else {
+        // contain
+        if (imgAspect > boxAspect) {
+          drawW = photoMatW;
+          drawH = photoMatW / imgAspect;
+          drawX = photoMatX;
+          drawY = photoMatY + (photoMatH - drawH) / 2;
+        } else {
+          drawH = photoMatH;
+          drawW = photoMatH * imgAspect;
+          drawX = photoMatX + (photoMatW - drawW) / 2;
+          drawY = photoMatY;
+        }
+      }
+
+      // Embed the original PNG/JPEG directly into the PDF without canvas downscaling or re-compression
+      let embedDataUrl: string;
+      let embedFormat: 'PNG' | 'JPEG';
+      if (sourceDataUrl.startsWith('data:image/png;base64,')) {
+        embedDataUrl = sourceDataUrl;
+        embedFormat = 'PNG';
+      } else if (
+        sourceDataUrl.startsWith('data:image/jpeg;base64,') &&
+        getJpegExifOrientation(sourceDataUrl) === 1
+      ) {
+        embedDataUrl = sourceDataUrl;
+        embedFormat = 'JPEG';
+      } else if (sourceDataUrl.startsWith('data:image/jpeg;base64,')) {
+        // Bake EXIF orientation at full native resolution
+        embedDataUrl = renderNativeImageFallback(img, 'JPEG');
+        embedFormat = 'JPEG';
+      } else {
+        // WebP / other browser-decoded formats -> lossless native-resolution PNG
+        embedDataUrl = renderNativeImageFallback(img, 'PNG');
+        embedFormat = 'PNG';
+      }
+
+      pdf.saveGraphicsState();
+      try {
+        if (matRadius > 0) {
+          pdf.roundedRect(photoMatX, photoMatY, photoMatW, photoMatH, matRadius, matRadius, null);
+        } else {
+          pdf.rect(photoMatX, photoMatY, photoMatW, photoMatH, null);
+        }
+        pdf.clip();
+        pdf.discardPath();
+
+        try {
+          pdf.addImage(embedDataUrl, embedFormat, drawX, drawY, drawW, drawH, undefined, 'FAST');
+        } catch {
+          // Fallback for unusual PNG variants (e.g. 16-bit/interlaced): re-encode at full native resolution
+          const safePng = renderNativeImageFallback(img, 'PNG');
+          pdf.addImage(safePng, 'PNG', drawX, drawY, drawW, drawH, undefined, 'FAST');
+        }
+      } finally {
+        pdf.restoreGraphicsState();
+      }
+      drewImage = true;
+    } catch {
+      drewImage = false;
+    }
+  }
+
+  if (!drewImage) {
+    const emptyPng = renderEmptyTopPlateToPng(
+      photoMatX,
+      photoMatY,
+      photoMatW,
+      photoMatH,
+      matRadius,
+      localizedMonthName,
+      settings.year,
+      monthFontStack,
+      colors.pageBackground,
+      colors.weekdayColor
+    );
+    pdf.addImage(emptyPng, 'PNG', 0, 0, A4_WIDTH_MM, HALF_HEIGHT_MM, undefined, 'FAST');
+  }
+
+  if (hasCaption) {
+    const captionPng = renderCaptionStripToPng(
+      slot.caption,
+      photoAreaW,
+      captionAreaH,
+      photoMarginMm,
+      monthFontStack,
+      colors.weekdayColor,
+      colors.pageBackground
+    );
+    pdf.addImage(
+      captionPng,
+      'PNG',
+      photoAreaX,
+      photoMatY + photoMatH,
+      photoAreaW,
+      captionAreaH,
+      undefined,
+      'FAST'
+    );
+  }
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (clean.length === 6) {
+    const n = parseInt(clean, 16);
+    if (Number.isFinite(n)) {
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+  }
+  return [255, 255, 255];
+}
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -114,21 +399,16 @@ function wrapTextLines(
   return lines;
 }
 
-async function renderMonthPageToJpeg(
+function renderBottomCalendarHalfToPng(
   slot: MonthSlot,
   settings: CalendarSettings,
   holidaysMap: Map<string, HolidayEntry[]>,
   personalDatesMap: Map<string, PersonalDate[]>,
   iconImagesMap: Map<string, CanvasImageSource>
-): Promise<string> {
+): string {
   const widthPx = Math.round(A4_WIDTH_MM * PX_PER_MM);
-  const heightPx = Math.round(A4_HEIGHT_MM * PX_PER_MM);
+  const halfPagePx = Math.round(HALF_HEIGHT_MM * PX_PER_MM);
   const mm = (val: number) => val * PX_PER_MM;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = widthPx;
-  canvas.height = heightPx;
-  const ctx = canvas.getContext('2d')!;
 
   const monthNames = getMonthNames(settings.language);
   const localizedMonthName = monthNames[slot.monthIndex] || MONTH_NAMES[slot.monthIndex];
@@ -139,112 +419,17 @@ async function renderMonthPageToJpeg(
   const holidayPillBg = hexToRgba(colors.holidayColor, 0.14);
   const observancePillBg = hexToRgba(colors.observanceColor, 0.11);
 
-  // Page background
+  // ==========================
+  // BOTTOM HALF: CALENDAR GRID (always 300 DPI lossless PNG for razor-sharp text & grid lines)
+  // ==========================
+  const canvas = document.createElement('canvas');
+  canvas.width = widthPx;
+  canvas.height = halfPagePx;
+  const ctx = canvas.getContext('2d')!;
+
   ctx.fillStyle = colors.pageBackground;
-  ctx.fillRect(0, 0, widthPx, heightPx);
+  ctx.fillRect(0, 0, widthPx, halfPagePx);
 
-  const halfPagePx = heightPx / 2;
-
-  // ==========================
-  // TOP HALF: PHOTOGRAPH AREA (independent photoMarginMm)
-  // ==========================
-  const photoMarginPx = mm(settings.photoMarginMm);
-  const photoAreaX = photoMarginPx;
-  const photoAreaY = photoMarginPx;
-  const photoAreaW = Math.max(mm(40), widthPx - photoMarginPx * 2);
-  const photoAreaH = Math.max(mm(30), halfPagePx - photoMarginPx);
-
-  const hasCaption = slot.caption.trim().length > 0;
-  const captionAreaH = hasCaption ? mm(5.5) : 0;
-  const photoMatX = photoAreaX;
-  const photoMatY = photoAreaY;
-  const photoMatW = photoAreaW;
-  const photoMatH = Math.max(mm(20), photoAreaH - captionAreaH);
-  const matRadius = settings.photoMarginMm === 0 ? 0 : mm(1.4);
-
-  ctx.save();
-  drawRoundedRectPath(ctx, photoMatX, photoMatY, photoMatW, photoMatH, matRadius);
-  ctx.fillStyle = colors.pageBackground;
-  ctx.fill();
-  ctx.clip();
-
-  if (slot.imageDataUrl) {
-    try {
-      const img = await loadImage(slot.imageDataUrl);
-      const imgAspect = img.width / img.height;
-      const boxAspect = photoMatW / photoMatH;
-
-      let drawW = photoMatW;
-      let drawH = photoMatH;
-      let drawX = photoMatX;
-      let drawY = photoMatY;
-
-      if (slot.fit === 'cover') {
-        if (imgAspect > boxAspect) {
-          drawH = photoMatH;
-          drawW = photoMatH * imgAspect;
-          drawX = photoMatX + (photoMatW - drawW) / 2;
-          drawY = photoMatY;
-        } else {
-          drawW = photoMatW;
-          drawH = photoMatW / imgAspect;
-          drawX = photoMatX;
-          if (slot.focalPoint === 'top') {
-            drawY = photoMatY;
-          } else if (slot.focalPoint === 'bottom') {
-            drawY = photoMatY + (photoMatH - drawH);
-          } else {
-            drawY = photoMatY + (photoMatH - drawH) / 2;
-          }
-        }
-      } else {
-        // contain
-        if (imgAspect > boxAspect) {
-          drawW = photoMatW;
-          drawH = photoMatW / imgAspect;
-          drawX = photoMatX;
-          drawY = photoMatY + (photoMatH - drawH) / 2;
-        } else {
-          drawH = photoMatH;
-          drawW = photoMatH * imgAspect;
-          drawX = photoMatX + (photoMatW - drawW) / 2;
-          drawY = photoMatY;
-        }
-      }
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, drawX, drawY, drawW, drawH);
-    } catch {
-      // Fallback subtle placeholder
-      drawEmptyPhotoPlate(ctx, photoMatX, photoMatY, photoMatW, photoMatH, localizedMonthName, settings.year, monthFontStack, colors.pageBackground, colors.weekdayColor, mm);
-    }
-  } else {
-    drawEmptyPhotoPlate(ctx, photoMatX, photoMatY, photoMatW, photoMatH, localizedMonthName, settings.year, monthFontStack, colors.pageBackground, colors.weekdayColor, mm);
-  }
-  ctx.restore();
-
-  // Optional italic caption under photo
-  if (hasCaption) {
-    ctx.save();
-    ctx.font = `italic 400 ${mm(3.1)}px ${monthFontStack}`;
-    ctx.fillStyle = colors.weekdayColor;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    const captionPadRight = settings.photoMarginMm === 0 ? mm(5) : 0;
-    const safeCaption =
-      wrapTextLines(ctx, slot.caption.trim(), photoAreaW - captionPadRight)[0] || '';
-    ctx.fillText(
-      safeCaption,
-      photoAreaX + photoAreaW - captionPadRight,
-      photoMatY + photoMatH + captionAreaH * 0.62
-    );
-    ctx.restore();
-  }
-
-  // ==========================
-  // BOTTOM HALF: CALENDAR GRID (independent calendarMarginMm)
-  // ==========================
   const calMarginPx = mm(settings.calendarMarginMm);
   const calTopGapMm =
     settings.calendarMarginMm > 0
@@ -252,8 +437,8 @@ async function renderMonthPageToJpeg(
       : 3;
   const contentX = calMarginPx;
   const contentW = Math.max(mm(40), widthPx - calMarginPx * 2);
-  const bottomStartY = halfPagePx + mm(calTopGapMm);
-  const bottomEndY = heightPx - calMarginPx;
+  const bottomStartY = mm(calTopGapMm);
+  const bottomEndY = halfPagePx - calMarginPx;
   const bottomAvailH = Math.max(mm(40), bottomEndY - bottomStartY);
 
   // Month Banner (optional via showMonthName toggle)
@@ -585,7 +770,11 @@ async function renderMonthPageToJpeg(
     ctx.restore();
   }
 
-  return canvas.toDataURL('image/jpeg', 0.92);
+  const bottomPng = canvas.toDataURL('image/png');
+  canvas.width = 0;
+  canvas.height = 0;
+
+  return bottomPng;
 }
 
 function drawEmptyPhotoPlate(
@@ -674,25 +863,40 @@ export async function exportCalendarPdf(options: {
   });
 
   const total = monthIndices.length;
+  const [bgR, bgG, bgB] = hexToRgb(settings.colors.pageBackground);
 
   for (let i = 0; i < total; i++) {
     const mIdx = monthIndices[i];
     onProgress?.(i + 1, total, monthNames[mIdx] || MONTH_NAMES[mIdx]);
     await nextFrame();
 
-    const jpegDataUrl = await renderMonthPageToJpeg(
+    if (i > 0) {
+      pdf.addPage('a4', 'portrait');
+    }
+
+    // Solid vector page backing prevents any subpixel seam between top & bottom halves
+    pdf.setFillColor(bgR, bgG, bgB);
+    pdf.rect(0, 0, A4_WIDTH_MM, A4_HEIGHT_MM, 'F');
+
+    await addTopHalfToPdf(pdf, months[mIdx], settings);
+
+    const bottomPng = renderBottomCalendarHalfToPng(
       months[mIdx],
       settings,
       holidaysMap,
       personalDatesMap,
       iconImagesMap
     );
-
-    if (i > 0) {
-      pdf.addPage('a4', 'portrait');
-    }
-
-    pdf.addImage(jpegDataUrl, 'JPEG', 0, 0, A4_WIDTH_MM, A4_HEIGHT_MM, undefined, 'FAST');
+    pdf.addImage(
+      bottomPng,
+      'PNG',
+      0,
+      HALF_HEIGHT_MM,
+      A4_WIDTH_MM,
+      HALF_HEIGHT_MM,
+      undefined,
+      'FAST'
+    );
   }
 
   const slugCountry = settings.countryCode.toLowerCase();

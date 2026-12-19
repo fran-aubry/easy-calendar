@@ -1,80 +1,274 @@
 import { MONTH_NAMES } from './calendarMath';
 
 export const MAX_FIRESTORE_IMAGE_CHARS = 780_000;
+const MAX_PASSTHROUGH_DIM = 4960;
+const MAX_FULL_QUALITY_CACHE_ENTRIES = 24;
 
-/**
- * Compresses an uploaded image file to a crisp, A4-half-page-friendly JPEG data URL
- * guaranteed to stay safely under Firestore's 1 MiB document size limit.
- */
-export async function compressImageFile(
-  file: File,
-  maxWidth = 1180,
-  maxHeight = 940,
-  quality = 0.78
-): Promise<string> {
-  const rawDataUrl = await readFileAsDataUrl(file);
-  const initial = await resizeDataUrl(rawDataUrl, maxWidth, maxHeight, quality);
-  return ensureFirestoreSafeDataUrl(initial);
+// Keeps the uncompressed original upload in memory for the current session so PDF
+// exports can embed the full original file even when a huge photo had to be resized
+// to stay under Firestore's 1 MiB document size limit.
+const fullQualityImageCache = new Map<string, string>();
+
+function rememberFullQualityImage(syncedDataUrl: string, originalDataUrl: string) {
+  if (syncedDataUrl === originalDataUrl) return;
+  if (fullQualityImageCache.has(syncedDataUrl)) {
+    fullQualityImageCache.delete(syncedDataUrl);
+  } else if (fullQualityImageCache.size >= MAX_FULL_QUALITY_CACHE_ENTRIES) {
+    const oldestKey = fullQualityImageCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      fullQualityImageCache.delete(oldestKey);
+    }
+  }
+  fullQualityImageCache.set(syncedDataUrl, originalDataUrl);
 }
 
 /**
- * Ensures a JPEG data URL stays comfortably below Firestore's 1 MiB per-document limit.
+ * Returns the full-resolution original data URL from the current session if one
+ * was cached when compressing an oversized upload for Firestore; otherwise returns
+ * the synced data URL as-is.
+ */
+export function getFullQualityImage(syncedDataUrl: string | null): string | null {
+  if (!syncedDataUrl) return null;
+  return fullQualityImageCache.get(syncedDataUrl) ?? syncedDataUrl;
+}
+
+/**
+ * Reads the EXIF Orientation tag (1..8) from a JPEG data URL without decoding pixels.
+ * Returns 1 when no orientation tag is present or the image is not a JPEG.
+ */
+export function getJpegExifOrientation(dataUrl: string): number {
+  const prefix = 'data:image/jpeg;base64,';
+  if (!dataUrl.startsWith(prefix)) return 1;
+
+  try {
+    // EXIF APP1 lives within the first 64 KB of a JPEG; decode at most ~96 KB
+    const b64 = dataUrl.slice(prefix.length);
+    const sliceLen = Math.min(b64.length, 131072) & ~3;
+    if (sliceLen < 16) return 1;
+    const binary = atob(b64.slice(0, sliceLen));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const view = new DataView(bytes.buffer);
+    if (view.byteLength < 4 || view.getUint16(0, false) !== 0xffd8) return 1;
+
+    let offset = 2;
+    while (offset + 4 <= view.byteLength) {
+      if (bytes[offset] !== 0xff) break;
+      while (offset < view.byteLength && bytes[offset] === 0xff) {
+        offset++;
+      }
+      if (offset >= view.byteLength) break;
+      const marker = bytes[offset++];
+      if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+      if (offset + 2 > view.byteLength) break;
+      const segLen = view.getUint16(offset, false);
+      if (segLen < 2 || offset + segLen > view.byteLength) break;
+
+      if (marker === 0xe1 && segLen >= 16) {
+        // Check "Exif\0\0"
+        if (
+          bytes[offset + 2] === 0x45 &&
+          bytes[offset + 3] === 0x78 &&
+          bytes[offset + 4] === 0x69 &&
+          bytes[offset + 5] === 0x66 &&
+          bytes[offset + 6] === 0x00 &&
+          bytes[offset + 7] === 0x00
+        ) {
+          const tiffStart = offset + 8;
+          const byteOrder = view.getUint16(tiffStart, false);
+          const littleEndian = byteOrder === 0x4949;
+          if (!littleEndian && byteOrder !== 0x4d4d) return 1;
+          if (view.getUint16(tiffStart + 2, littleEndian) !== 0x002a) return 1;
+          const ifdOffset = tiffStart + view.getUint32(tiffStart + 4, littleEndian);
+          if (ifdOffset + 2 > view.byteLength) return 1;
+          const entries = view.getUint16(ifdOffset, littleEndian);
+          for (let i = 0; i < entries; i++) {
+            const entryOffset = ifdOffset + 2 + i * 12;
+            if (entryOffset + 12 > view.byteLength) break;
+            if (view.getUint16(entryOffset, littleEndian) === 0x0112) {
+              return view.getUint16(entryOffset + 8, littleEndian);
+            }
+          }
+          return 1;
+        }
+      }
+      offset += segLen;
+    }
+  } catch {
+    return 1;
+  }
+  return 1;
+}
+
+// 300 DPI half-A4 is 2480 x 1754 px; start high and step down gradually without generational loss
+const FIRESTORE_JPEG_LADDER: Array<[number, number, number]> = [
+  [2480, 2480, 0.9],
+  [2480, 2480, 0.84],
+  [2480, 2480, 0.78],
+  [2100, 2100, 0.82],
+  [2100, 2100, 0.74],
+  [1800, 1800, 0.78],
+  [1600, 1600, 0.72],
+  [1400, 1400, 0.68],
+  [1200, 1200, 0.64],
+  [960, 960, 0.58],
+];
+
+function isFirestoreAllowedMime(dataUrl: string): boolean {
+  return (
+    dataUrl.startsWith('data:image/jpeg;base64,') ||
+    dataUrl.startsWith('data:image/png;base64,') ||
+    dataUrl.startsWith('data:image/webp;base64,')
+  );
+}
+
+function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Could not decode uploaded image'));
+    img.src = dataUrl;
+  });
+}
+
+function renderImageToDataUrl(
+  img: HTMLImageElement,
+  maxWidth: number,
+  maxHeight: number,
+  mimeType: 'image/jpeg' | 'image/png',
+  quality?: number
+): string {
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  const ratio = Math.min(maxWidth / srcW, maxHeight / srcH, 1);
+  const targetW = Math.max(1, Math.round(srcW * ratio));
+  const targetH = Math.max(1, Math.round(srcH * ratio));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+
+  if (mimeType === 'image/jpeg') {
+    // Crisp cotton-white backing for transparent PNGs/WebPs converted to JPEG
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  const out =
+    mimeType === 'image/png'
+      ? canvas.toDataURL('image/png')
+      : canvas.toDataURL('image/jpeg', quality ?? 0.88);
+  canvas.width = 0;
+  canvas.height = 0;
+  return out;
+}
+
+/**
+ * Prepares an uploaded image for high-resolution printing while staying
+ * safely under Firestore's 1 MiB document size limit.
+ *
+ * - If the file is already a supported JPEG/PNG/WebP that fits within the budget
+ *   and reasonable pixel bounds (and has normal EXIF orientation), keeps it
+ *   completely untouched.
+ * - Otherwise resizes/compresses from the original image along a high-res ladder
+ *   starting at 300 DPI (2480 px) for Firestore sync, while caching the untouched
+ *   original in memory so PDF exports during this session embed full original quality.
+ */
+export async function compressImageFile(
+  file: File,
+  maxWidth = 2480,
+  maxHeight = 2480,
+  quality = 0.9
+): Promise<string> {
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(rawDataUrl);
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  const exifOrientation = getJpegExifOrientation(rawDataUrl);
+
+  // Keep original file verbatim when already Firestore-safe, properly oriented, and print-ready
+  if (
+    isFirestoreAllowedMime(rawDataUrl) &&
+    rawDataUrl.length <= MAX_FIRESTORE_IMAGE_CHARS &&
+    srcW <= MAX_PASSTHROUGH_DIM &&
+    srcH <= MAX_PASSTHROUGH_DIM &&
+    exifOrientation === 1
+  ) {
+    return rawDataUrl;
+  }
+
+  // For lossless PNG/SVG/GIF inputs, try keeping lossless PNG at 300 DPI first
+  const preferPng =
+    file.type === 'image/png' ||
+    file.type === 'image/svg+xml' ||
+    rawDataUrl.startsWith('data:image/png;base64,');
+  if (preferPng) {
+    const resizedPng = renderImageToDataUrl(img, maxWidth, maxHeight, 'image/png');
+    if (resizedPng.length <= MAX_FIRESTORE_IMAGE_CHARS) {
+      rememberFullQualityImage(resizedPng, rawDataUrl);
+      return resizedPng;
+    }
+  }
+
+  const initial = renderImageToDataUrl(img, maxWidth, maxHeight, 'image/jpeg', quality);
+  if (initial.length <= MAX_FIRESTORE_IMAGE_CHARS) {
+    rememberFullQualityImage(initial, rawDataUrl);
+    return initial;
+  }
+
+  const fitted = fitImageToFirestoreBudget(img, MAX_FIRESTORE_IMAGE_CHARS);
+  rememberFullQualityImage(fitted, rawDataUrl);
+  return fitted;
+}
+
+function fitImageToFirestoreBudget(
+  img: HTMLImageElement,
+  maxChars: number
+): string {
+  let last = '';
+  for (const [w, h, q] of FIRESTORE_JPEG_LADDER) {
+    last = renderImageToDataUrl(img, w, h, 'image/jpeg', q);
+    if (last.length <= maxChars) return last;
+  }
+  return last;
+}
+
+/**
+ * Ensures an image data URL stays comfortably below Firestore's 1 MiB per-document limit.
  */
 export async function ensureFirestoreSafeDataUrl(
   dataUrl: string,
   maxChars = MAX_FIRESTORE_IMAGE_CHARS
 ): Promise<string> {
-  if (dataUrl.length <= maxChars) return dataUrl;
-
-  const attempts: Array<[number, number, number]> = [
-    [1080, 860, 0.72],
-    [960, 760, 0.66],
-    [840, 670, 0.6],
-    [720, 570, 0.54],
-  ];
-
-  let current = dataUrl;
-  for (const [w, h, q] of attempts) {
-    current = await resizeDataUrl(current, w, h, q);
-    if (current.length <= maxChars) return current;
+  if (isFirestoreAllowedMime(dataUrl) && dataUrl.length <= maxChars) {
+    return dataUrl;
   }
-  return current;
+
+  const img = await loadImageElement(dataUrl);
+  if (dataUrl.startsWith('data:image/png;base64,')) {
+    const resizedPng = renderImageToDataUrl(img, 2480, 2480, 'image/png');
+    if (resizedPng.length <= maxChars) return resizedPng;
+  }
+  return fitImageToFirestoreBudget(img, maxChars);
 }
 
-export function resizeDataUrl(
+export async function resizeDataUrl(
   dataUrl: string,
   maxWidth: number,
   maxHeight: number,
   quality: number
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const ratio = Math.min(maxWidth / img.width, maxHeight / img.height, 1);
-      const targetW = Math.max(1, Math.round(img.width * ratio));
-      const targetH = Math.max(1, Math.round(img.height * ratio));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        reject(new Error('Canvas 2D context unavailable'));
-        return;
-      }
-
-      // Crisp cotton-white backing for transparent PNGs/WebPs
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, targetW, targetH);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, targetW, targetH);
-
-      resolve(canvas.toDataURL('image/jpeg', quality));
-    };
-    img.onerror = () => reject(new Error('Could not decode uploaded image'));
-    img.src = dataUrl;
-  });
+  const img = await loadImageElement(dataUrl);
+  return renderImageToDataUrl(img, maxWidth, maxHeight, 'image/jpeg', quality);
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
