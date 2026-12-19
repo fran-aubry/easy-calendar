@@ -41,6 +41,7 @@ export function createDefaultState(): CalendarState {
       monthFont: 'Fraunces',
       daysFont: 'Plus Jakarta Sans',
       numbersFont: 'Plus Jakarta Sans',
+      weekdayAlign: 'left',
       colors: { ...DEFAULT_PAGE_COLORS },
       editionTitle: '',
       theme: 'light',
@@ -125,6 +126,10 @@ export function loadCalendarState(): CalendarState {
           typeof savedSettings.numbersFont === 'string' && savedSettings.numbersFont.trim()
             ? savedSettings.numbersFont
             : defaults.settings.numbersFont,
+        weekdayAlign:
+          savedSettings.weekdayAlign === 'center' || savedSettings.weekdayAlign === 'right'
+            ? savedSettings.weekdayAlign
+            : 'left',
         photoMarginMm: clampMargin(
           savedSettings.photoMarginMm ?? DEFAULT_PHOTO_MARGIN_MM,
           DEFAULT_PHOTO_MARGIN_MM

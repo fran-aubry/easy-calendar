@@ -13,6 +13,7 @@ import {
   Plus,
   Share2,
   Sun,
+  Type,
 } from 'lucide-react';
 import type { StudioView } from '../types/calendar';
 import type { SyncStatus } from '../utils/calendarSync';
@@ -104,6 +105,14 @@ export const AtelierHeader: React.FC<AtelierHeaderProps> = ({
           >
             <Palette size={15} />
             <span>Colors</span>
+          </button>
+          <button
+            type="button"
+            className={`studio-tab ${activeView === 'fonts' ? 'is-active' : ''}`}
+            onClick={() => onChangeView('fonts')}
+          >
+            <Type size={15} />
+            <span>Fonts</span>
           </button>
           <button
             type="button"

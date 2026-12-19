@@ -58,6 +58,65 @@ export const FONT_CATEGORIES: Array<GoogleFontOption['category']> = [
   'Monospace',
 ];
 
+export interface FontPairingPreset {
+  id: string;
+  name: string;
+  monthFont: string;
+  daysFont: string;
+  numbersFont: string;
+}
+
+export const DEFAULT_FONTS = {
+  monthFont: 'Fraunces',
+  daysFont: 'Plus Jakarta Sans',
+  numbersFont: 'Plus Jakarta Sans',
+} as const;
+
+export const FONT_PAIRING_PRESETS: FontPairingPreset[] = [
+  {
+    id: 'editorial',
+    name: 'Atelier Editorial',
+    monthFont: DEFAULT_FONTS.monthFont,
+    daysFont: DEFAULT_FONTS.daysFont,
+    numbersFont: DEFAULT_FONTS.numbersFont,
+  },
+  {
+    id: 'classic-serif',
+    name: 'Classic Serif',
+    monthFont: 'Playfair Display',
+    daysFont: 'Lora',
+    numbersFont: 'Cormorant Garamond',
+  },
+  {
+    id: 'modern-clean',
+    name: 'Modern Clean',
+    monthFont: 'Outfit',
+    daysFont: 'Inter',
+    numbersFont: 'DM Sans',
+  },
+  {
+    id: 'handwritten',
+    name: 'Handwritten',
+    monthFont: 'Caveat',
+    daysFont: 'Quicksand',
+    numbersFont: 'Nunito',
+  },
+  {
+    id: 'swiss-mono',
+    name: 'Swiss Mono',
+    monthFont: 'DM Serif Display',
+    daysFont: 'Work Sans',
+    numbersFont: 'JetBrains Mono',
+  },
+  {
+    id: 'botanical-script',
+    name: 'Botanical Script',
+    monthFont: 'Dancing Script',
+    daysFont: 'Lato',
+    numbersFont: 'Playfair Display',
+  },
+];
+
 const PRELOADED_FAMILIES = new Set([
   'Fraunces',
   'Plus Jakarta Sans',

@@ -17,6 +17,7 @@ import type {
   PersonalDate,
   PersonalDateAccent,
   PersonalDateIcon,
+  TextAlign,
 } from '../types/calendar';
 import { isValidPersonalDateIcon } from './dateIcons';
 import { sanitizePageColors } from './pageColors';
@@ -127,6 +128,9 @@ export function sanitizeSharedSettings(
     monthFont: sanitizeFont(raw.monthFont, defaults.monthFont),
     daysFont: sanitizeFont(raw.daysFont, defaults.daysFont),
     numbersFont: sanitizeFont(raw.numbersFont, defaults.numbersFont),
+    weekdayAlign: (raw.weekdayAlign === 'center' || raw.weekdayAlign === 'right'
+      ? raw.weekdayAlign
+      : 'left') as TextAlign,
     colors: sanitizePageColors(raw.colors),
     editionTitle,
   };

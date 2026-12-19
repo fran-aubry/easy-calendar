@@ -17,7 +17,7 @@ rules_version = '2';
 //   - schemaVersion: int (required, must equal 1)
 //   - createdAt: timestamp (required, == request.time on create, immutable on update)
 //   - updatedAt: timestamp (required, == request.time on create & update)
-//   - settings: map (required; required core keys + optional showCalendarName, showPageNumber):
+//   - settings: map (required; required core keys + optional showCalendarName, showPageNumber, weekdayAlign):
 //       - year: int (required, 1970..2100)
 //       - countryCode: string (required, 2..10 chars)
 //       - language: string (required, 2..16 chars)
@@ -32,6 +32,7 @@ rules_version = '2';
 //       - monthFont: string (required, 1..80 chars)
 //       - daysFont: string (required, 1..80 chars)
 //       - numbersFont: string (required, 1..80 chars)
+//       - weekdayAlign: string (optional, 'left' | 'center' | 'right')
 //       - editionTitle: string (required, 0..64 chars)
 //       - colors: map (required, exact 11 keys, each string matching ^#[0-9A-Fa-f]{6}$):
 //           pageBackground, monthHeaderColor, weekdayColor, weekendColor,
@@ -192,6 +193,7 @@ service cloud.firestore {
                'monthFont',
                'daysFont',
                'numbersFont',
+               'weekdayAlign',
                'editionTitle',
                'colors'
              ]) &&
@@ -210,6 +212,11 @@ service cloud.firestore {
              isStringWithLength(settings.monthFont, 1, 80) &&
              isStringWithLength(settings.daysFont, 1, 80) &&
              isStringWithLength(settings.numbersFont, 1, 80) &&
+             (!('weekdayAlign' in settings) ||
+              (settings.weekdayAlign is string &&
+               (settings.weekdayAlign == 'left' ||
+                settings.weekdayAlign == 'center' ||
+                settings.weekdayAlign == 'right'))) &&
              isStringWithLength(settings.editionTitle, 0, 64) &&
              isValidColors(settings.colors);
     }

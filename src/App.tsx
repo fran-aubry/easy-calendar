@@ -55,6 +55,7 @@ import { exportCalendarPdf } from './utils/pdfExporter';
 import { AtelierHeader, type StudioView } from './components/AtelierHeader';
 import { ColorsWorkbench } from './components/ColorsWorkbench';
 import { EditionSetupBar } from './components/EditionSetupBar';
+import { FontsWorkbench } from './components/FontsWorkbench';
 import { MonthPhotoGrid } from './components/MonthPhotoGrid';
 import { SpreadWorkbench } from './components/SpreadWorkbench';
 import { PersonalDatesPanel } from './components/PersonalDatesPanel';
@@ -919,6 +920,8 @@ export const App: React.FC = () => {
 
   const countryName = getCountryName(sharedSettings.countryCode);
 
+  const isFocusedStudioView = activeView === 'colors' || activeView === 'fonts';
+
   return (
     <div className="atelier-shell">
       <AtelierHeader
@@ -935,8 +938,8 @@ export const App: React.FC = () => {
         onCreateNewCalendar={handleCreateNewCalendar}
       />
 
-      <main className={`atelier-main ${activeView === 'colors' ? 'is-focused-view' : ''}`}>
-        {activeView !== 'colors' && (
+      <main className={`atelier-main ${isFocusedStudioView ? 'is-focused-view' : ''}`}>
+        {!isFocusedStudioView && (
           <>
             {/* Intro */}
             <section className="hero-intro">
@@ -961,6 +964,7 @@ export const App: React.FC = () => {
               onUpdateSettings={handleUpdateSettings}
               onCountryChange={handleCountryChange}
               onOpenColorsView={() => handleChangeView('colors')}
+              onOpenFontsView={() => handleChangeView('fonts')}
             />
           </>
         )}
@@ -1012,6 +1016,18 @@ export const App: React.FC = () => {
 
         {activeView === 'colors' && (
           <ColorsWorkbench
+            months={months}
+            selectedMonth={selectedMonth}
+            settings={settings}
+            holidaysMap={holidaysMap}
+            personalDatesMap={personalDatesMap}
+            onSelectMonth={setSelectedMonth}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        )}
+
+        {activeView === 'fonts' && (
+          <FontsWorkbench
             months={months}
             selectedMonth={selectedMonth}
             settings={settings}

@@ -1,5 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowUpRight,
   Globe,
   Languages,
@@ -9,7 +12,7 @@ import {
   Sparkles,
   Type,
 } from 'lucide-react';
-import type { CalendarSettings, CountryOption, PageColors } from '../types/calendar';
+import type { CalendarSettings, CountryOption, PageColors, TextAlign } from '../types/calendar';
 import {
   CALENDAR_LANGUAGES,
   getMonthNames,
@@ -33,6 +36,7 @@ interface EditionSetupBarProps {
   onUpdateSettings: (patch: Partial<CalendarSettings>) => void;
   onCountryChange: (countryCode: string) => void;
   onOpenColorsView?: () => void;
+  onOpenFontsView?: () => void;
 }
 
 const MARGIN_PRESETS = [0, 8, 12, 18, 25];
@@ -45,6 +49,7 @@ export const EditionSetupBar: React.FC<EditionSetupBarProps> = ({
   onUpdateSettings,
   onCountryChange,
   onOpenColorsView,
+  onOpenFontsView,
 }) => {
   const yearOptions = useMemo(() => {
     const base = new Date().getFullYear();
@@ -421,9 +426,57 @@ export const EditionSetupBar: React.FC<EditionSetupBarProps> = ({
 
       {/* Google Fonts Selectors */}
       <div className="fonts-strip">
-        <div className="fonts-strip-header type-label-md">
-          <Type size={14} style={{ color: 'var(--color-primary)' }} />
-          <span>Fonts (Google Fonts)</span>
+        <div className="colors-strip-top">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div className="fonts-strip-header type-label-md">
+              <Type size={14} style={{ color: 'var(--color-primary)' }} />
+              <span>Fonts (Google Fonts)</span>
+            </div>
+            {onOpenFontsView && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: '3px 8px', fontSize: 12, color: 'var(--color-primary)' }}
+                onClick={onOpenFontsView}
+                title="Open focused Fonts view with live preview"
+              >
+                <span>Edit with preview</span>
+                <ArrowUpRight size={13} />
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="type-label-md" style={{ color: 'var(--color-on-surface-variant)' }}>
+              Weekday alignment
+            </span>
+            <div
+              className="segmented-control cols-3"
+              role="group"
+              aria-label="Days of week text alignment"
+            >
+              {(
+                [
+                  { value: 'left', label: 'Left', Icon: AlignLeft },
+                  { value: 'center', label: 'Center', Icon: AlignCenter },
+                  { value: 'right', label: 'Right', Icon: AlignRight },
+                ] as Array<{ value: TextAlign; label: string; Icon: typeof AlignLeft }>
+              ).map(({ value, label, Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`segmented-btn ${settings.weekdayAlign === value ? 'is-active' : ''}`}
+                  style={{ padding: '4px 9px' }}
+                  aria-pressed={settings.weekdayAlign === value}
+                  title={`Align days of week ${label.toLowerCase()}`}
+                  onClick={() => onUpdateSettings({ weekdayAlign: value })}
+                >
+                  <Icon size={13} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="fonts-grid">

@@ -9,6 +9,7 @@ const VIEW_TO_SLUG: Record<StudioView, string> = {
   grid: 'months',
   preview: 'preview',
   colors: 'colors',
+  fonts: 'fonts',
   dates: 'dates',
 };
 
@@ -17,6 +18,7 @@ const SLUG_TO_VIEW: Record<string, StudioView> = {
   grid: 'grid',
   preview: 'preview',
   colors: 'colors',
+  fonts: 'fonts',
   dates: 'dates',
 };
 

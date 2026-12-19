@@ -1,7 +1,8 @@
 export type ImageFit = 'cover' | 'contain';
 export type FocalPoint = 'top' | 'center' | 'bottom';
+export type TextAlign = 'left' | 'center' | 'right';
 export type PersonalDateAccent = 'pine' | 'terracotta' | 'burgundy';
-export type StudioView = 'grid' | 'preview' | 'colors' | 'dates';
+export type StudioView = 'grid' | 'preview' | 'colors' | 'fonts' | 'dates';
 
 export type PersonalDateIcon =
   | 'cake'
@@ -68,6 +69,7 @@ export interface CalendarSettings {
   monthFont: string;
   daysFont: string;
   numbersFont: string;
+  weekdayAlign: TextAlign;
   colors: PageColors;
   editionTitle: string;
   theme: 'light' | 'dark';

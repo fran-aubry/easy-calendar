@@ -289,15 +289,21 @@ async function renderMonthPageToJpeg(
 
   ctx.save();
   ctx.font = `600 ${mm(2.8)}px ${daysFontStack}`;
-  ctx.textAlign = 'left';
+  ctx.textAlign = settings.weekdayAlign;
   ctx.textBaseline = 'middle';
   for (let c = 0; c < 7; c++) {
     ctx.fillStyle = isWeekendColumn(c, settings.weekStartsOn)
       ? colors.weekendColor
       : colors.weekdayColor;
+    const textX =
+      settings.weekdayAlign === 'center'
+        ? contentX + c * colW + colW / 2
+        : settings.weekdayAlign === 'right'
+          ? contentX + (c + 1) * colW - mm(1.6)
+          : contentX + c * colW + mm(1.6);
     ctx.fillText(
       weekdays[c].toUpperCase(),
-      contentX + c * colW + mm(1.6),
+      textX,
       weekdayHeaderY + weekdayHeaderH / 2
     );
   }

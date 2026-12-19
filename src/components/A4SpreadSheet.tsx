@@ -217,6 +217,7 @@ export const A4SpreadSheet: React.FC<A4SpreadSheetProps> = ({
                     style={{
                       fontFamily: daysFontFamily,
                       color: isWknd ? c.weekendColor : c.weekdayColor,
+                      textAlign: settings.weekdayAlign,
                     }}
                   >
                     {label}
